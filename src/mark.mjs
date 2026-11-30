@@ -36,7 +36,12 @@ export function markJob({ url, status } = {}) {
   const row = db.prepare('SELECT url FROM candidates WHERE url = ?').get(url);
   if (!row) return { code: 404, body: { error: 'unknown url' } };
   // Same UPDATE whether or not the status already matches — idempotent by construction.
-  db.prepare('UPDATE candidates SET status = ? WHERE url = ?').run(status, url);
+  // Manual expiry stamps expired_at too (Issue #31) so expired_today counts it.
+  if (status === 'expired') {
+    db.prepare('UPDATE candidates SET status = ?, expired_at = ? WHERE url = ?').run(status, Date.now(), url);
+  } else {
+    db.prepare('UPDATE candidates SET status = ? WHERE url = ?').run(status, url);
+  }
   return { code: 200, body: { ok: true, url, status } };
 }
 
@@ -56,7 +61,12 @@ let _dash = null;
 export function dashHtml() {
   if (_dash === null) {
     try { _dash = readFileSync(fileURLToPath(new URL('../app/dash/index.html', import.meta.url)), 'utf8'); }
-    catch (e) { _dash = `<!doctype html><meta charset="utf-8"><title>JobPond</title><p style="font-family:sans-serif">dashboard file missing: ${e.message}</p>`; }
+    catch (e) {
+      // Never embed e.message in served HTML: it can carry absolute filesystem
+      // paths (ENOENT). Log server-side; show a friendly placeholder.
+      console.error('[dash] dashboard file missing:', e.message);
+      _dash = `<!doctype html><meta charset="utf-8"><title>JobPond</title><p style="font-family:sans-serif">dashboard file missing — check the server log for details.</p>`;
+    }
   }
   return _dash;
 }
