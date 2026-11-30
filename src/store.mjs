@@ -1,0 +1,122 @@
+// SQLite persistence for the job pool (node:sqlite — Node 22+, zero deps).
+// Dedupe on URL, plus company::title fallback for url-less rows. Re-postings
+// update last_seen; jobs unseen 14 days go 'expired'.
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+
+const DB_PATH = process.env.JOB_POOL_DB || new URL('../data/pool.db', import.meta.url).pathname;
+
+let _db = null;
+export function poolDb() {
+  if (_db) return _db;
+  mkdirSync(dirname(DB_PATH), { recursive: true });
+  _db = new DatabaseSync(DB_PATH);
+  _db.exec(`
+    CREATE TABLE IF NOT EXISTS candidates (
+      url        TEXT PRIMARY KEY,
+      dekey      TEXT NOT NULL,
+      company    TEXT NOT NULL DEFAULT '',
+      title      TEXT NOT NULL DEFAULT '',
+      location   TEXT NOT NULL DEFAULT '',
+      source     TEXT NOT NULL DEFAULT '',
+      description TEXT NOT NULL DEFAULT '',
+      first_seen INTEGER NOT NULL,
+      last_seen  INTEGER NOT NULL,
+      status     TEXT NOT NULL DEFAULT 'fresh'
+    );
+    CREATE INDEX IF NOT EXISTS idx_candidates_dekey ON candidates(dekey);
+    CREATE INDEX IF NOT EXISTS idx_candidates_seen ON candidates(last_seen);
+    CREATE INDEX IF NOT EXISTS idx_candidates_status ON candidates(status);
+    CREATE INDEX IF NOT EXISTS idx_candidates_first ON candidates(first_seen);
+  `);
+  return _db;
+}
+
+export function dedupeKey(job) {
+  const a = (job.job_url || '').trim().toLowerCase();
+  if (a) return `url:${a}`;
+  const b = `${job.company || ''}::${job.title || ''}`.toLowerCase().trim();
+  return b ? `ct:${b}` : `hh:${(job.title || '') + Math.random()}`;
+}
+
+/** Insert or refresh a candidate. Returns 'fresh' | 'seen' | 'restored' | 'added'. */
+export function upsertCandidate(job) {
+  if (!job || (!job.job_url && !job.title && !job.company)) return 'skip';
+  const db = poolDb();
+  const now = Date.now();
+  const dekey = dedupeKey(job);
+  const row = db.prepare('SELECT url, first_seen, status FROM candidates WHERE url = ?').get(job.job_url || '') ||
+    db.prepare('SELECT url, first_seen, status FROM candidates WHERE dekey = ? ORDER BY last_seen DESC LIMIT 1').get(dekey);
+  if (row) {
+    const wasExpired = row.status === 'expired';
+    db.prepare('UPDATE candidates SET last_seen = ?, status = ? WHERE url = ?').run(now, wasExpired ? 'fresh' : row.status, row.url);
+    return wasExpired ? 'restored' : 'seen';
+  }
+  db.prepare(`INSERT INTO candidates (url, dekey, company, title, location, source, description, first_seen, last_seen, status)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'fresh')`).run(
+    job.job_url || '', dekey, job.company || '', job.title || '', job.location || '',
+    job.source || '', job.description || '', now, now
+  );
+  return 'added';
+}
+
+export function upsertMany(jobs) {
+  const db = poolDb();
+  const counts = { added: 0, seen: 0, restored: 0, skip: 0 };
+  db.exec('BEGIN');
+  try {
+    for (const j of jobs) {
+      const c = upsertCandidate(j);
+      counts[c] = (counts[c] || 0) + 1;
+    }
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+  return counts;
+}
+
+/** Mark candidates unseen for EXPIRY_DAYS (default 14) as expired. Returns count. */
+export function expireOld({ days = 14 } = {}) {
+  const db = poolDb();
+  const cutoff = Date.now() - days * 86400_000;
+  const r = db.prepare(`UPDATE candidates SET status = 'expired'
+                        WHERE status != 'applied' AND last_seen < ?`).run(cutoff);
+  return Number(r.changes);
+}
+
+export function stats() {
+  const db = poolDb();
+  const day = Date.now() - 86400_000;
+  const week = Date.now() - 7 * 86400_000;
+  const one = (sql, ...args) => Number(db.prepare(sql).get(...args)?.n || 0);
+  const bySource = db.prepare(`SELECT source, count(*) AS n FROM candidates WHERE status = 'fresh' AND last_seen >= ? GROUP BY source ORDER BY n DESC`).all(week);
+  return {
+    total: one('SELECT count(*) AS n FROM candidates'),
+    fresh_total: one(`SELECT count(*) AS n FROM candidates WHERE status = 'fresh'`),
+    fresh_week: one(`SELECT count(*) AS n FROM candidates WHERE status = 'fresh' AND first_seen >= ?`, week),
+    added_today: one(`SELECT count(*) AS n FROM candidates WHERE first_seen >= ?`, day),
+    seen_today: one(`SELECT count(*) AS n FROM candidates WHERE last_seen >= ?`, day),
+    expired_today: one(`SELECT count(*) AS n FROM candidates WHERE status = 'expired' AND last_seen < ? AND last_seen >= ?`, day, Date.now() - 14 * 86400_000),
+    by_source: bySource.map((r) => ({ source: r.source, n: Number(r.n) })),
+    db: DB_PATH,
+  };
+}
+
+/**
+ * Serve fresh jobs; default first_seen within 7 days (config FRESH_DAYS).
+ * status fresh, newest first; optional source filter; optional limit.
+ */
+export function freshJobs({ days = Number(process.env.FRESH_DAYS || 7), limit = 200, source = null } = {}) {
+  const db = poolDb();
+  const cutoff = Date.now() - days * 86400_000;
+  let sql = `SELECT url, company, title, location, source, description, first_seen, status
+             FROM candidates WHERE status = 'fresh' AND first_seen >= ?`;
+  const args = [cutoff];
+  if (source) { sql += ' AND source = ?'; args.push(source); }
+  sql += ' ORDER BY last_seen DESC LIMIT ?';
+  args.push(limit);
+  return db.prepare(sql).all(...args);
+}

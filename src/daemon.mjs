@@ -1,0 +1,164 @@
+// Job River daemon: hourly full pass + nightly refill-to-floor + /pool/stats API.
+//
+//   node src/daemon.mjs            # run forever (hourly passes, HTTP on 3115)
+//   node src/daemon.mjs --once     # single pass then report, no loop/server
+//
+// Env:
+//   JOB_POOL_DB      sqlite path (default ../data/pool.db)
+//   POOL_PORT        /pool/stats HTTP port (default 3115)
+//   RIVER_HOURS      pass interval (default 1h)
+//   RIVER_FLOOR      fresh-job floor for the refill pass (default 500)
+//   RIVER_PROFILE    path to profile.json for fit scoring (default ./profile.json)
+//   RERANK_URL       optional remote reranker (local scoring otherwise)
+import { createServer } from 'node:http';
+import { readFileSync, existsSync } from 'node:fs';
+import { runRiver, DEFAULT_SOURCES } from './pipeline.mjs';
+import { fetchAllBoards } from './boards.mjs';
+import { fetchAllFeeds } from './feeds.mjs';
+import { expandTerms } from './expand.mjs';
+import { upsertMany, expireOld, stats, freshJobs, poolDb } from './store.mjs';
+import { rankJobs, LOCAL_THRESHOLD } from './rerank.mjs';
+import { markJob, readBody, dashStats, dashHtml } from './mark.mjs'; // Issue B: write-back + dashboard
+
+const PORT = Number(process.env.POOL_PORT || 3115);
+const HOURS = Number(process.env.RIVER_HOURS || 1);
+const FLOOR = Number(process.env.RIVER_FLOOR || 500);
+const BASE_TERM = process.env.RIVER_TERM || 'software engineer';
+const PROFILE_PATH = process.env.RIVER_PROFILE || (existsSync('profile.json') ? 'profile.json' : null);
+
+let profile = null;
+if (PROFILE_PATH) {
+  try { profile = JSON.parse(readFileSync(PROFILE_PATH, 'utf8')); }
+  catch (e) { console.error(`[daemon] profile unreadable: ${e.message} — pool runs unranked-fit`); }
+}
+console.log(`[daemon] term="${BASE_TERM}" floor=${FLOOR} interval=${HOURS}h profile=${PROFILE_PATH ? 'yes' : 'no'} http=:${PORT}`);
+
+function stamp(label, data) {
+  console.log(`[pool] ${label} ${new Date().toISOString()} :: ${JSON.stringify(data).slice(0, 400)}`);
+}
+
+/** Board pass: every verified ATS board -> pool. Returns yields. */
+async function boardPass() {
+  const { jobs, yields, errors } = await fetchAllBoards();
+  const counts = upsertMany(jobs);
+  const totalRaw = yields.reduce((a, y) => a + y.raw, 0);
+  const perSource = {};
+  for (const y of yields) {
+    const [kind, slug] = y.source.split(':');
+    perSource[kind] = (perSource[kind] || 0) + y.raw;
+  }
+  stamp('boards', { boards_ok: yields.length, boards_error: errors.length, raw: totalRaw, ...counts, per_source: perSource });
+  if (errors.length) console.error('[pool] board errors (partial):\n  ' + errors.slice(0, 12).join('\n  '));
+  return { raw: totalRaw, yields, errors };
+}
+
+/** Term pass: expanded terms across the term sources (freehire + jobseek). */
+async function termPass() {
+  const terms = expandTerms(BASE_TERM, Number(process.env.RIVER_TERMS || 28));
+  let raw = 0;
+  const perSource = {};
+  const all = [];
+  for (const term of terms) {
+    const run = await runRiver({ term, limit: 60, sources: DEFAULT_SOURCES, roleFit: false, profile });
+    all.push(...run.jobs);
+    for (const y of run.yields) {
+      perSource[y.source] = (perSource[y.source] || 0) + (y.raw || 0);
+      if (y.error) console.error(`[pool] ${y.source} error: ${String(y.error).slice(0, 90)}`);
+    }
+    raw += run.jobs.length;
+  }
+  const counts = upsertMany(all);
+  stamp('terms', { terms: terms.length, raw, ...counts, per_source: perSource });
+  return { raw, terms: terms.length };
+}
+
+/** Feed pass: keyless aggregator APIs + RSS (RemoteOK, Jobicy, WorkingNomads, Remotive, WWR). */
+async function feedPass() {
+  const { jobs, yields, errors } = await fetchAllFeeds();
+  const counts = upsertMany(jobs);
+  const perSource = {};
+  for (const y of yields) perSource[y.source] = (perSource[y.source] || 0) + y.raw;
+  stamp('feeds', { feeds_ok: yields.length, raw: jobs.length, ...counts, per_source: perSource });
+  if (errors.length) console.error('[pool] feed errors (partial):\n  ' + errors.join('\n  '));
+  return { raw: jobs.length, yields, errors };
+}
+
+/** Full pass (boards + terms + feeds + expire) — what the hourly tick runs. */
+export async function fullPass() {
+  const t0 = Date.now();
+  let boardRes = { raw: 0, errors: [] };
+  let termRes = { raw: 0 };
+  let feedRes = { raw: 0, errors: [] };
+  try { boardRes = await boardPass(); } catch (e) { console.error('[pool] board pass failed:', e.message); }
+  try { termRes = await termPass(); } catch (e) { console.error('[pool] term pass failed:', e.message); }
+  try { feedRes = await feedPass(); } catch (e) { console.error('[pool] feed pass failed:', e.message); }
+  let expired = 0;
+  try { expired = expireOld(); } catch (e) { console.error('[pool] expire failed:', e.message); }
+  const s = stats();
+  stamp('pass done', { raw_boards: boardRes.raw, raw_terms: termRes.raw, raw_feeds: feedRes.raw, expired, ms: Date.now() - t0, fresh: s.fresh_total, fresh_week: s.fresh_week, added_today: s.added_today });
+  return s;
+}
+
+/** Refill: if fresh falls under the floor, keep passing (bounded) until it clears. */
+async function refillToFloor() {
+  for (let i = 0; i < 3; i++) {
+    const s = stats();
+    if (s.fresh_total >= FLOOR) return s;
+    console.log(`[pool] fresh=${s.fresh_total} < floor=${FLOOR} — extra pass ${i + 1}`);
+    await fullPass();
+  }
+  return stats();
+}
+
+function makeServer() {
+  return createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Content-Type', 'application/json');
+    const send = (code, obj) => { res.statusCode = code; res.end(JSON.stringify(obj)); };
+    try {
+      if (url.pathname === '/pool/stats') return send(200, { ...stats(), ts: Date.now(), threshold: LOCAL_THRESHOLD });
+      if (url.pathname === '/pool/fresh') {
+        const days = Number(url.searchParams.get('days') || process.env.FRESH_DAYS || 7);
+        const limit = Number(url.searchParams.get('limit') || 100);
+        const source = url.searchParams.get('source');
+        const rows = freshJobs({ days, limit, source });
+        // attach fit score when a profile is configured
+        if (profile) {
+          const kws = profile;
+          const ranked = await rankJobs({ profile, jobs: rows, jobMap: new Map(rows.map((r) => [r.url, r])) });
+          const byUrl = new Map(ranked.ranked.map((r) => [r.job.url, r.score]));
+          for (const r of rows) r.fit_score = byUrl.get(r.url) ?? null;
+          rows.sort((a, b) => (b.fit_score ?? -Infinity) - (a.fit_score ?? -Infinity));
+        }
+        return send(200, { days, count: rows.length, jobs: rows });
+      }
+      if (url.pathname === '/pool/mark' && req.method === 'POST') { const b = await readBody(req); const r = markJob(b || {}); return send(r.code, r.body); }
+      if (url.pathname === '/dash') { res.setHeader('Content-Type', 'text/html; charset=utf-8'); return res.end(dashHtml()); }
+      if (url.pathname === '/dash/stats') return send(200, dashStats());
+      if (url.pathname === '/healthz') return send(200, { ok: true });
+      send(404, { error: 'not found' });
+    } catch (e) {
+      send(500, { error: String(e?.message || e) });
+    }
+  });
+}
+
+if (process.argv.includes('--once')) {
+  console.log('[daemon] --once mode');
+  await fullPass();
+  console.log(JSON.stringify(stats(), null, 2));
+  process.exit(0);
+}
+
+const server = makeServer();
+server.listen(PORT, () => console.log(`[pool] /pool/stats + /pool/fresh on :${PORT}`));
+poolDb(); // ensure schema before first tick
+
+const runTick = async () => { try { await refillToFloor(); } catch (e) { console.error('[pool] tick error:', e.message); } };
+await runTick(); // first pass immediately
+setInterval(runTick, HOURS * 3600_000);
+console.log(`[daemon] hourly loop armed (next pass in ${HOURS}h)`);
+
+process.on('SIGINT', () => { console.log('\n[daemon] bye'); server.close(); process.exit(0); });
+process.on('SIGTERM', () => { console.log('\n[daemon] term'); server.close(); process.exit(0); });

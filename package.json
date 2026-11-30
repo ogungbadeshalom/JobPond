@@ -1,0 +1,19 @@
+{
+  "name": "applyos-job-river",
+  "version": "0.1.0",
+  "description": "ApplyOS Job River: $0 live job aggregation (freehire + jobseek + ATS) with reranker fit-ranking. Standalone, no desktop deps.",
+  "type": "module",
+  "main": "index.mjs",
+  "scripts": {
+    "search": "node index.mjs",
+    "smoke": "node test/smoke.mjs",
+    "daemon": "node src/daemon.mjs",
+    "pass": "node src/daemon.mjs --once",
+    "stats": "node -e \"import('./src/store.mjs').then(s=>console.log(JSON.stringify(s.stats(),null,2)))\""
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT",
+  "private": false
+}

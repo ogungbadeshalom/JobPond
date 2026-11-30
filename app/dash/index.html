@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JobPond — dashboard</title>
+<style>
+  :root {
+    --bg: #0b0f0e; --panel: #121917; --border: #1f2a27; --text: #e6f2ee;
+    --muted: #8aa39b; --accent: #34d399; --accent-dim: #10b981;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { max-width: 880px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 1.25rem; margin: 8px 0 4px; }
+  h1 em { color: var(--accent); font-style: normal; }
+  .sub { color: var(--muted); font-size: .85rem; margin-bottom: 16px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+  .tile { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+  .tile .n { font-size: 1.6rem; font-weight: 700; color: var(--accent); }
+  .tile .l { color: var(--muted); font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; }
+  section { margin-top: 22px; }
+  h2 { font-size: .95rem; color: var(--muted); margin: 0 0 8px; }
+  .bar-row { display: grid; grid-template-columns: 130px 1fr 44px; align-items: center; gap: 8px; margin: 6px 0; }
+  .bar-row .src { color: var(--text); font-size: .85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bar-track { background: var(--border); border-radius: 5px; height: 10px; overflow: hidden; }
+  .bar-fill { background: linear-gradient(90deg, var(--accent-dim), var(--accent)); height: 100%; border-radius: 5px; }
+  .bar-row .n { text-align: right; color: var(--muted); font-size: .8rem; }
+  .job { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin: 8px 0; }
+  .job a { color: var(--accent); text-decoration: none; font-weight: 600; }
+  .job a:hover { text-decoration: underline; }
+  .job .meta { color: var(--muted); font-size: .8rem; margin-top: 2px; }
+  .job .desc { color: var(--text); font-size: .85rem; margin-top: 6px; max-height: 3.2em; overflow: hidden; }
+  .score { color: var(--accent); font-size: .8rem; }
+  form { display: flex; gap: 8px; margin-bottom: 4px; }
+  input[type=search] {
+    flex: 1; background: var(--panel); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 10px 12px; font-size: 1rem; outline: none;
+  }
+  input[type=search]:focus { border-color: var(--accent); }
+  button {
+    background: var(--accent-dim); color: #04120c; border: 0; border-radius: 8px;
+    padding: 10px 16px; font-weight: 700; font-size: .95rem; cursor: pointer;
+  }
+  button:hover { background: var(--accent); }
+  .empty { color: var(--muted); font-style: italic; padding: 8px 0; }
+  footer { color: var(--muted); font-size: .75rem; text-align: center; margin: 24px 0 8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Job<em>Pond</em> dashboard</h1>
+  <div class="sub" id="updated"></div>
+
+  <div class="tiles" id="tiles"></div>
+
+  <section>
+    <h2>Per-source yield (fresh, last 7 days)</h2>
+    <div id="sources"></div>
+  </section>
+
+  <section>
+    <h2>Search the pool</h2>
+    <form id="search-form">
+      <input type="search" id="q" placeholder="e.g. backend golang canada" autocomplete="off">
+      <button type="submit">Search</button>
+    </form>
+    <div id="results"><div class="empty">Type a query — results show here.</div></div>
+  </section>
+
+  <section>
+    <h2>Freshest jobs</h2>
+    <div id="fresh"></div>
+  </section>
+
+  <footer>JobPond — $0 self-hosted job intelligence · <a style="color:var(--muted)" href="/pool/stats">/pool/stats</a></footer>
+</main>
+<script>
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (t) => t ? new Date(Number(t)).toLocaleDateString() : '';
+
+async function j(url, opts) { const r = await fetch(url, opts); if (!r.ok) throw new Error(`${url} → ${r.status}`); return r.json(); }
+
+function tiles(s) {
+  const items = [
+    ['Fresh total', s.fresh_total], ['Added today', s.added_today],
+    ['Expired today', s.expired_today], ['Applied', s.applied],
+  ];
+  document.getElementById('tiles').innerHTML = items.map(([l, n]) =>
+    `<div class="tile"><div class="n">${esc(n)}</div><div class="l">${esc(l)}</div></div>`).join('');
+}
+
+function sourceBars(s) {
+  const rows = s.by_source || [];
+  const max = Math.max(1, ...rows.map((r) => r.n));
+  document.getElementById('sources').innerHTML = rows.length ? rows.map((r) =>
+    `<div class="bar-row"><div class="src" title="${esc(r.source)}">${esc(r.source)}</div>` +
+    `<div class="bar-track"><div class="bar-fill" style="width:${Math.round(r.n / max * 100)}%"></div></div>` +
+    `<div class="n">${esc(r.n)}</div></div>`).join('')
+    : '<div class="empty">No sources yet.</div>';
+}
+
+function jobCard(j) {
+  const score = j.score != null ? ` <span class="score">· score ${Number(j.score).toFixed(3)}</span>` : '';
+  return `<div class="job"><a href="${esc(j.url)}" target="_blank" rel="noopener">${esc(j.title || '(untitled)')}</a>${score}
+    <div class="meta">${esc(j.company)}${j.location ? ' · ' + esc(j.location) : ''} · ${esc(j.source)} · added ${fmt(j.first_seen)}</div>
+    <div class="desc">${esc((j.description || '').slice(0, 260))}</div></div>`;
+}
+
+async function loadFresh() {
+  const el = document.getElementById('fresh');
+  try {
+    const d = await j('/pool/fresh?limit=25');
+    el.innerHTML = d.jobs.length ? d.jobs.map(jobCard).join('') : '<div class="empty">Pool is empty — run a daemon pass.</div>';
+  } catch (e) { el.innerHTML = `<div class="empty">Failed to load: ${esc(e.message)}</div>`; }
+}
+
+document.getElementById('search-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const q = document.getElementById('q').value.trim();
+  const el = document.getElementById('results');
+  if (!q) return;
+  el.innerHTML = '<div class="empty">Searching…</div>';
+  try {
+    const d = await j(`/pool/search?q=${encodeURIComponent(q)}&limit=20`);
+    const jobs = d.jobs || d.results || [];
+    el.innerHTML = jobs.length ? jobs.map(jobCard).join('') : '<div class="empty">No results.</div>';
+  } catch (e) { el.innerHTML = `<div class="empty">Search failed: ${esc(e.message)} (is /pool/search deployed? Issue A)</div>`; }
+});
+
+(async () => {
+  try {
+    const s = await j('/dash/stats');
+    tiles(s); sourceBars(s);
+    document.getElementById('updated').textContent = 'live from the pool · updated ' + new Date().toLocaleTimeString();
+  } catch (e) { document.getElementById('updated').textContent = 'stats unavailable: ' + e.message; }
+})();
+loadFresh();
+</script>
+</body>
+</html>
