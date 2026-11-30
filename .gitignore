@@ -7,3 +7,4 @@ data/pool.db
 *.jsonl
 .env
 .DS_Store
+test-output.txt
