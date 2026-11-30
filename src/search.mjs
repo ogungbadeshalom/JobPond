@@ -187,3 +187,6 @@ export function handleSearchRoute(url) {
 
 // Wire embed-on-insert: store.mjs calls every registered hook after an 'added' insert.
 onCandidateInserted(queueEmbed);
+
+// Loud one-time notice so operators know embeddings are off (issue #9).
+if (!hasEmbedKey()) log('FREEINFERENCE_API_KEY missing — keyword fallback active (semantic search disabled)');
