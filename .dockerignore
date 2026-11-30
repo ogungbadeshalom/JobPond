@@ -1,0 +1,8 @@
+# Keep the build context to tracked app files only. node_modules must never
+# come from the host: the image installs its own deps for the target platform.
+node_modules
+npm-debug.log*
+.repro-image
+data
+.git
+.codeden

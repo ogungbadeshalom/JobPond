@@ -1,0 +1,93 @@
+// Regression test for issue #22: the docker image shipped no node_modules, so
+// `import 'sqlite-vec'` in src/search.mjs died with ERR_MODULE_NOT_FOUND
+// before any route (including /healthz) started.
+//
+// Docker is not available on every dev machine, so this simulates the image:
+//   1. asserts the Dockerfile installs deps (npm ci) and a .dockerignore
+//      excludes node_modules (fails on the old `COPY . .`-only Dockerfile);
+//   2. stages a clean build exactly as the image does: tracked files only
+//      (COPY . . with .dockerignore applied) + `npm ci --omit=dev`, then
+//      starts the daemon and requires /healthz to answer 200.
+//
+//   node test/repro_22_docker_image_contents.mjs
+import { rmSync, mkdirSync, cpSync, readFileSync, existsSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = dirname(fileURLToPath(import.meta.url)) + '/..';
+const fail = (m) => { console.error('FAIL: ' + m); process.exit(1); };
+
+// --- 1. Dockerfile / .dockerignore static checks -------------------------
+const dockerfile = readFileSync(join(root, 'Dockerfile'), 'utf8');
+if (!/RUN\s+npm\s+ci\s+--omit=dev/.test(dockerfile)) {
+  fail('Dockerfile has no `RUN npm ci --omit=dev` install step (issue #22 root cause)');
+}
+const ignores = existsSync(join(root, '.dockerignore'))
+  ? readFileSync(join(root, '.dockerignore'), 'utf8') : '';
+if (!/^node_modules$/m.test(ignores)) {
+  fail('.dockerignore does not exclude node_modules — host state can leak into or break the build');
+}
+
+// --- 2. simulate the image: tracked files + npm ci, daemon must start ----
+const staged = join(root, '.repro-image');
+rmSync(staged, { recursive: true, force: true });
+mkdirSync(staged);
+// `COPY . .` with .dockerignore applied: everything except ignored paths.
+const tracked = execFileSync('git', ['ls-files'], { cwd: root }).toString().trim().split(/\r?\n/);
+for (const f of tracked) {
+  if (f === 'Dockerfile' || f === '.dockerignore') continue; // not runtime content
+  const dest = join(staged, f);
+  mkdirSync(dirname(dest), { recursive: true });
+  cpSync(join(root, f), dest);
+}
+console.log(`staged ${tracked.length} tracked files into ${staged} (no node_modules)`);
+
+console.log('RUN npm ci --omit=dev (as the image now does)...');
+const npmCmd = process.platform === 'win32'
+  ? join(dirname(process.execPath), 'npm.cmd') // npm next to this node binary
+  : 'npm';
+execFileSync(`"${npmCmd}"`, ['ci', '--omit=dev'], { cwd: staged, stdio: 'inherit', shell: process.platform === 'win32' });
+
+// Start the daemon exactly as the image CMD does; /healthz must answer 200.
+const proc = spawn(process.execPath, ['src/daemon.mjs'], {
+  cwd: staged,
+  env: { ...process.env, PORT: '3999', POOL_PORT: '3999', JOB_POOL_DB: join(staged, 'data', 'pool.db') },
+  stdio: ['ignore', 'pipe', 'pipe'],
+});
+let out = '';
+proc.stdout.on('data', (d) => (out += d));
+proc.stderr.on('data', (d) => (out += d));
+
+const healthz = async () => {
+  try {
+    const r = await fetch('http://127.0.0.1:3999/healthz');
+    return r.status;
+  } catch { return 0; }
+};
+let status = 0;
+const deadline = Date.now() + 30000;
+while (Date.now() < deadline) {
+  if (proc.exitCode !== null) break;
+  status = await healthz();
+  if (status === 200) break;
+  await new Promise((r) => setTimeout(r, 500));
+}
+proc.kill();
+await new Promise((r) => {
+  if (proc.exitCode !== null) return r();
+  proc.on('exit', () => r());
+  setTimeout(r, 3000);
+});
+
+rmSync(staged, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+
+if (proc.exitCode !== null && proc.exitCode !== 0 && /ERR_MODULE_NOT_FOUND/.test(out)) {
+  console.error('--- daemon output ---\n' + out.slice(0, 2000));
+  fail('daemon died with ERR_MODULE_NOT_FOUND — image ships no sqlite-vec');
+}
+if (status !== 200) {
+  console.error('--- daemon output ---\n' + out.slice(0, 2000));
+  fail('daemon never served /healthz 200 within 30s');
+}
+console.log('daemon served /healthz 200 from a clean `COPY . .` + `npm ci --omit=dev` layout — issue #22 fixed');

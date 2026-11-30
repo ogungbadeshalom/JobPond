@@ -3,8 +3,14 @@ FROM node:22-alpine
 
 WORKDIR /app
 
-# Copy the whole app (package.json, src/, app/, scripts/). No install step:
-# the pool runs on Node's built-in node:sqlite, so there are no runtime deps.
+# Install dependencies first (issue #22: PR #7 added sqlite-vec as a runtime
+# dependency — `COPY . .` alone shipped no node_modules and the daemon died
+# with ERR_MODULE_NOT_FOUND before /healthz could start). Copying the manifests
+# before the app keeps node_modules in its own cache layer.
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+
+# Copy the app (src/, app/, scripts/).
 COPY . .
 
 ENV NODE_ENV=production \
