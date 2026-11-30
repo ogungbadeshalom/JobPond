@@ -1,0 +1,19 @@
+﻿Γ£ö setup: seeded job is fresh (58.119ms)
+Γ£ö mark applied ΓåÆ 200, status recorded, idempotent (16.4474ms)
+Γ£ö applied job never resurfaces in /pool/fresh ΓÇö even when re-posted upstream (8.4476ms)
+Γ£ö mark skipped and expired work; both drop out of /pool/fresh (30.209ms)
+Γ£ö unknown url ΓåÆ 404 (0.9277ms)
+Γ£ö invalid status / missing url ΓåÆ 400 (0.7453ms)
+Γ£ö expired-marked row is NOT auto-restored to fresh by the 14-day expiry path semantics (18.2044ms)
+Γ£ö readBody parses valid JSON and null-guards garbage (1.4265ms)
+Γ£ö dashHtml returns the dashboard HTML file (3.1308ms)
+Γ£ö no unjustified npm dependencies: only sqlite-vec is allowed (Issue A, ships the vec0 extension binary) (1.9612ms)
+Γ£ö cleanup (117.4969ms)
+Γä╣ tests 11
+Γä╣ suites 0
+Γä╣ pass 11
+Γä╣ fail 0
+Γä╣ cancelled 0
+Γä╣ skipped 0
+Γä╣ todo 0
+Γä╣ duration_ms 1203.9558
