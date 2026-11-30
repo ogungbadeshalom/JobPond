@@ -32,6 +32,12 @@ export function poolDb() {
     CREATE INDEX IF NOT EXISTS idx_candidates_status ON candidates(status);
     CREATE INDEX IF NOT EXISTS idx_candidates_first ON candidates(first_seen);
   `);
+  // Issue #31: track when a row transitioned to 'expired' so expired_today can
+  // count auto-expirations. Migration is additive (ALTER TABLE ADD COLUMN);
+  // existing DBs keep all data. Rows expired before this column existed get
+  // NULL and are simply not counted in expired_today.
+  const cols = _db.prepare(`SELECT name FROM pragma_table_info('candidates')`).all().map((c) => c.name);
+  if (!cols.includes('expired_at')) _db.exec(`ALTER TABLE candidates ADD COLUMN expired_at INTEGER`);
   return _db;
 }
 
@@ -84,9 +90,10 @@ export function upsertMany(jobs) {
 /** Mark candidates unseen for EXPIRY_DAYS (default 14) as expired. Returns count. */
 export function expireOld({ days = 14 } = {}) {
   const db = poolDb();
-  const cutoff = Date.now() - days * 86400_000;
-  const r = db.prepare(`UPDATE candidates SET status = 'expired'
-                        WHERE status != 'applied' AND last_seen < ?`).run(cutoff);
+  const now = Date.now();
+  const cutoff = now - days * 86400_000;
+  const r = db.prepare(`UPDATE candidates SET status = 'expired', expired_at = ?
+                        WHERE status != 'applied' AND status != 'expired' AND last_seen < ?`).run(now, cutoff);
   return Number(r.changes);
 }
 
@@ -102,7 +109,7 @@ export function stats() {
     fresh_week: one(`SELECT count(*) AS n FROM candidates WHERE status = 'fresh' AND first_seen >= ?`, week),
     added_today: one(`SELECT count(*) AS n FROM candidates WHERE first_seen >= ?`, day),
     seen_today: one(`SELECT count(*) AS n FROM candidates WHERE last_seen >= ?`, day),
-    expired_today: one(`SELECT count(*) AS n FROM candidates WHERE status = 'expired' AND last_seen < ? AND last_seen >= ?`, day, Date.now() - 14 * 86400_000),
+    expired_today: one(`SELECT count(*) AS n FROM candidates WHERE expired_at >= ?`, day),
     by_source: bySource.map((r) => ({ source: r.source, n: Number(r.n) })),
     db: DB_PATH,
   };
