@@ -7,6 +7,7 @@
   "scripts": {
     "search": "node index.mjs",
     "smoke": "node test/smoke.mjs",
+    "test": "node --test test/",
     "daemon": "node src/daemon.mjs",
     "pass": "node src/daemon.mjs --once",
     "stats": "node -e \"import('./src/store.mjs').then(s=>console.log(JSON.stringify(s.stats(),null,2)))\"",
