@@ -59,5 +59,7 @@ export async function runRiver({ term, limit = 50, sources = DEFAULT_SOURCES, re
   }
 
   const top = (ranked || jobs).slice(0, limit);
-  return { top, counts: { total: jobs.length }, yields, ranked, rankError };
+  // `jobs` is part of the daemon termPass contract (src/daemon.mjs reads run.jobs);
+  // `top` is the ranked/limited slice the CLI reads.
+  return { top, jobs, counts: { total: jobs.length }, yields, ranked, rankError };
 }
