@@ -44,10 +44,15 @@ for (const f of tracked) {
 console.log(`staged ${tracked.length} tracked files into ${staged} (no node_modules)`);
 
 console.log('RUN npm ci --omit=dev (as the image now does)...');
-const npmCmd = process.platform === 'win32'
-  ? join(dirname(process.execPath), 'npm.cmd') // npm next to this node binary
+// Windows: resolve npm.cmd next to this node binary and run it via the shell
+// (the .cmd needs a shell, and its path may contain spaces, so it stays quoted).
+// POSIX: spawn npm directly — without `shell: true`, quoting would make
+// execFileSync look for a literal '"npm"' binary (ENOENT, seen in CI test 22).
+const isWin = process.platform === 'win32';
+const npmCmd = isWin
+  ? `"${join(dirname(process.execPath), 'npm.cmd')}"`
   : 'npm';
-execFileSync(`"${npmCmd}"`, ['ci', '--omit=dev'], { cwd: staged, stdio: 'inherit', shell: process.platform === 'win32' });
+execFileSync(npmCmd, ['ci', '--omit=dev'], { cwd: staged, stdio: 'inherit', shell: isWin });
 
 // Start the daemon exactly as the image CMD does; /healthz must answer 200.
 const proc = spawn(process.execPath, ['src/daemon.mjs'], {
