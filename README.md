@@ -7,6 +7,9 @@ about each job, and one dashboard to see it all.
 Everything below is the shipping guide (Docker quickstart, API reference, env
 vars, and the $0 note). It lives at the end of this file and is append-only.
 
+The project's direction lives in [VISION.md](VISION.md); the acceptance
+checks live in [JobPond-SPEC.md](JobPond-SPEC.md).
+
 ---
 
 ## JobPond quickstart (Docker)
