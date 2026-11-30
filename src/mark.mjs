@@ -9,18 +9,25 @@ import { fileURLToPath } from 'node:url';
 
 export const MARK_STATUSES = ['applied', 'skipped', 'expired'];
 
-/** Read and JSON-parse a request body. Returns null on any parse failure. */
+/** Read and JSON-parse a request body. Returns null on any parse failure or oversized body. */
 export function readBody(req) {
   return new Promise((resolve) => {
     let data = '';
+    let settled = false;
+    const finish = (v) => { if (!settled) { settled = true; resolve(v); } };
     req.on('data', (c) => {
       data += c;
-      if (data.length > 1e6) req.destroy(); // 1 MB cap
+      if (data.length > 1e6) { // 1 MB cap: settle and pause so the route can answer 413 before the socket drops
+        req.readBodyOversized = true;
+        req.pause();
+        finish(null);
+      }
     });
     req.on('end', () => {
-      try { resolve(JSON.parse(data || 'null')); } catch { resolve(null); }
+      try { finish(JSON.parse(data || 'null')); } catch { finish(null); }
     });
-    req.on('error', () => resolve(null));
+    req.on('error', () => finish(null));
+    req.on('close', () => { if (!req.complete) finish(null); }); // aborted mid-body
   });
 }
 

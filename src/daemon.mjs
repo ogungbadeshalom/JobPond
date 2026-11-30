@@ -120,8 +120,11 @@ function makeServer() {
     try {
       if (url.pathname === '/pool/stats') return send(200, { ...stats(), ts: Date.now(), threshold: LOCAL_THRESHOLD });
       if (url.pathname === '/pool/fresh') {
-        const days = Number(url.searchParams.get('days') || process.env.FRESH_DAYS || 7);
-        const limit = Number(url.searchParams.get('limit') || 100);
+        const daysParam = url.searchParams.get('days') || process.env.FRESH_DAYS || 7;
+        const days = Number(daysParam);
+        if (!Number.isFinite(days)) return send(400, { error: `bad request: days must be a number (got "${url.searchParams.get('days')}")` });
+        // clamp limit like /pool/search; non-numeric limit falls back to the default
+        const limit = Math.max(1, Math.min(200, Number(url.searchParams.get('limit') || 100)));
         const source = url.searchParams.get('source');
         const rows = freshJobs({ days, limit, source });
         // attach fit score when a profile is configured
@@ -134,14 +137,20 @@ function makeServer() {
         }
         return send(200, { days, count: rows.length, jobs: rows });
       }
-      if (url.pathname === '/pool/mark' && req.method === 'POST') { const b = await readBody(req); const r = markJob(b || {}); return send(r.code, r.body); }
+      if (url.pathname === '/pool/mark' && req.method === 'POST') {
+        const b = await readBody(req);
+        if (req.readBodyOversized) { send(413, { error: 'payload too large: body must be under 1 MB' }); req.socket.destroy(); return; }
+        const r = markJob(b || {});
+        return send(r.code, r.body);
+      }
       if (url.pathname === '/dash') { res.setHeader('Content-Type', 'text/html; charset=utf-8'); return res.end(dashHtml()); }
       if (url.pathname === '/dash/stats') return send(200, dashStats());
       if (url.pathname === '/pool/search') { const r = await handleSearchRoute(url); return r ? send(r.code, r.body) : send(404, { error: 'not found' }); } // Issue A (append-only)
       if (url.pathname === '/healthz') return send(200, { ok: true });
       send(404, { error: 'not found' });
     } catch (e) {
-      send(500, { error: String(e?.message || e) });
+      console.error('[pool] 500:', url.pathname, e);
+      send(500, { error: 'internal error' });
     }
   });
 }
