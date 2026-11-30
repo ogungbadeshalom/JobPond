@@ -1,0 +1,50 @@
+✔ npm test script uses node --test auto-discovery (Node 22 safe) (2.1222ms)
+✔ test/ contains only hermetic *.test.mjs files — no live-network scripts (1.4378ms)
+✔ CI workflow runs npm test on PRs and pushes to main (1.0608ms)
+[daemon-port] {"PORT":"3000"} ok=true banner: [search] FREEINFERENCE_API_KEY missing — keyword fallback active (semantic search disabled) | [daemon] term="software engineer" floor=500 interval=9999h profile=no http=:3000 | [pool] fresh=0 < floor=500 — extra pass 1 | [pool] /pool/stats + /pool/fresh on :3000
+✔ docker deployment env: daemon listens on PORT=3000 (issue #17) (939.4557ms)
+[daemon-port] {"PORT":"3000","POOL_PORT":"3999"} ok=true banner: [search] FREEINFERENCE_API_KEY missing — keyword fallback active (semantic search disabled) | [daemon] term="software engineer" floor=500 interval=9999h profile=no http=:3999 | [pool] fresh=0 < floor=500 — extra pass 1 | [pool] /pool/stats + /pool/fresh on :3999
+✔ POOL_PORT still wins over PORT (explicit override) (1275.7744ms)
+[daemon-port] {} ok=true banner: [search] FREEINFERENCE_API_KEY missing — keyword fallback active (semantic search disabled) | [daemon] term="software engineer" floor=500 interval=9999h profile=no http=:3115 | [pool] fresh=0 < floor=500 — extra pass 1 | [pool] /pool/stats + /pool/fresh on :3115
+✔ bare default is unchanged: no PORT, no POOL_PORT -> 3115 (1266.2603ms)
+staged 35 tracked files into C:\Users\NEW USER\.codeden\wt\jobpond\2ab83862\.repro-image (no node_modules)
+RUN npm ci --omit=dev (as the image now does)...
+
+added 2 packages, and audited 3 packages in 9s
+
+found 0 vulnerabilities
+(node:19904) [DEP0190] DeprecationWarning: Passing args to a child process with shell option true can lead to security vulnerabilities, as the arguments are not escaped, only concatenated.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+daemon served /healthz 200 from a clean `COPY . .` + `npm ci --omit=dev` layout — issue #22 fixed
+✔ test\docker-image-content.test.mjs (18169.9938ms)
+✔ setup: seeded job is fresh (36.6577ms)
+✔ mark applied → 200, status recorded, idempotent (12.9042ms)
+✔ applied job never resurfaces in /pool/fresh — even when re-posted upstream (6.96ms)
+✔ mark skipped and expired work; both drop out of /pool/fresh (25.9338ms)
+✔ unknown url → 404 (0.7282ms)
+✔ invalid status / missing url → 400 (0.4303ms)
+✔ expired-marked row is NOT auto-restored to fresh by the 14-day expiry path semantics (14.4217ms)
+✔ readBody parses valid JSON and null-guards garbage (1.1534ms)
+✔ dashHtml returns the dashboard HTML file (2.3683ms)
+✔ no unjustified npm dependencies: only sqlite-vec is allowed (Issue A, ships the vec0 extension binary) (2.0606ms)
+✔ cleanup (109.2166ms)
+✔ setup: seed inserted jobs and embeddings were stored (132.3627ms)
+✔ semantic mode: related query returns the Go job first with a numeric score (25.4046ms)
+✔ semantic ranking: an ML query ranks the ML job above the frontend job (41.3311ms)
+✔ keyword fallback: without a key, mode is keyword and results still come back (4.5758ms)
+[search] semantic search failed — keyword fallback (no such table: job_vecs)
+✔ keyword fallback: vec table outage degrades to keyword, never errors (48.1268ms)
+✔ limit is respected (6.7704ms)
+✔ days: 0 window returns nothing (no fresh jobs inside a zero-day window) (8.5863ms)
+✔ empty q never errors (1.2115ms)
+✔ keywordSearch scores partial token matches proportionally (1.2426ms)
+✔ handleSearchRoute: only /pool/search, clamps limit, returns 200 body (8.5614ms)
+✔ runRiver returns `jobs` array (daemon termPass contract) (5.5486ms)
+ℹ tests 29
+ℹ suites 0
+ℹ pass 29
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 18286.9569
