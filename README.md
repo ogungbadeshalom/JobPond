@@ -1,0 +1,150 @@
+# JobPond — a self-hostable job-intelligence service
+
+One free source of truth for your job hunt: a pool of fresh jobs that keeps
+itself topped up, a plain-English search over it, a way to record what you did
+about each job, and one dashboard to see it all.
+
+Everything below is the shipping guide (Docker quickstart, API reference, env
+vars, and the $0 note). It lives at the end of this file and is append-only.
+
+---
+
+## JobPond quickstart (Docker)
+
+### Start it
+
+You need [Docker Desktop](https://www.docker.com/products/docker-desktop/)
+(free) installed. Then, from the top of this folder:
+
+```
+docker compose up -d
+```
+
+That single command starts the "river daemon" — the little program that keeps
+the job pool fresh. Give it about 20 seconds, then check it is alive:
+
+```
+curl http://localhost:3000/healthz
+curl http://localhost:3000/pool/stats
+```
+
+- `/healthz` saying `ok` means the service is up.
+- `/pool/stats` returns numbers about the pool (fresh jobs, per-source yields).
+- The dashboard is at **http://localhost:3000/dash** — open it in a browser,
+  on your phone too.
+
+### Your data
+
+The job pool database lives in the `data/` folder. It is kept in a Docker
+volume, so stopping and starting the service does **not** lose anything:
+
+```
+docker compose down     # stops the service, data is kept
+docker compose up -d    # starts it again, data is still there
+```
+
+### Stop everything
+
+```
+docker compose down
+```
+
+To also reset the pool back to empty (deletes the database volume — this is
+the only destructive step here):
+
+```
+docker compose down -v
+```
+
+---
+
+## API reference
+
+Base URL is `http://localhost:3000`. Every endpoint below speaks JSON.
+
+### `GET /pool/stats` — how the pool is doing
+
+Counts and per-source yields. Safe to call as often as you like.
+
+```
+curl http://localhost:3000/pool/stats
+```
+
+```json
+{ "fresh_total": 312, "total": 2900, "expired_total": 41,
+  "applied_total": 7, "per_source": { "board-x": 120, "feed-y": 90 } }
+```
+
+### `GET /pool/fresh` — fresh jobs, not yet touched
+
+Returns jobs that are fresh (recently added, not expired, not already
+applied/skipped). Consumers (Applyr / Pitchr) read this.
+
+```
+curl "http://localhost:3000/pool/fresh?limit=20&days=7"
+```
+
+```json
+{ "jobs": [ { "url": "…", "title": "Backend Engineer", "company": "…",
+              "location": "…", "source": "…", "added_at": "…" } ] }
+```
+
+Query params: `limit` (default 20), `days` (only jobs added in the last N days).
+
+### `GET /pool/search` — search jobs by meaning
+
+Ask in plain language; the pool answers with the closest matches, each with a
+relevance `score`. If semantic search is unavailable it quietly falls back to
+keyword search — it never errors.
+
+```
+curl "http://localhost:3000/pool/search?q=backend%20golang%20canada&limit=20&days=7"
+```
+
+```json
+{ "jobs": [ { "url": "…", "title": "Go Backend Dev", "company": "…",
+              "location": "Toronto, Canada", "score": 0.83 } ] }
+```
+
+Query params: `q` (required), `limit`, `days`.
+
+### `POST /pool/mark` — record what you did with a job
+
+Tell the pool the outcome for a job, by its URL. Status must be one of
+`applied`, `skipped`, or `expired`. Marked jobs stop appearing as fresh
+(applied jobs never resurface). Calling it again with the same values changes
+nothing (idempotent).
+
+```
+curl -X POST http://localhost:3000/pool/mark ^
+  -H "Content-Type: application/json" ^
+  -d "{\"url\":\"https://example.com/job/1\",\"status\":\"applied\"}"
+```
+
+Responses: `200` when updated, `404` when the URL is unknown, `400` when the
+status is not one of the three above.
+
+### `GET /dash` — the dashboard, no login, no build
+
+Open **http://localhost:3000/dash** in any browser. It shows freshest jobs,
+per-source yield bars, added/expired counts, how many you've applied to, and
+one search box that uses `/pool/search`.
+
+---
+
+## Environment variables
+
+You normally don't need to set any of these — the defaults just work.
+
+| Variable | Default    | What it does                                    |
+|----------|------------|-------------------------------------------------|
+| `PORT`   | `3000`     | Port the daemon listens on (host side via compose: `PORT=8080 docker compose up -d`) |
+
+---
+
+## The $0 note
+
+JobPond costs **$0, forever**. There are no paid APIs, no subscriptions, no
+licenses, and no hidden costs. It runs on free job sources, on your own
+machine (or a free-tier box), with the database on disk. The only thing it
+ever spends is a little electricity.
