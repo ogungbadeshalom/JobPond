@@ -105,11 +105,14 @@ curl "http://localhost:3000/pool/search?q=backend%20golang%20canada&limit=20&day
 ```
 
 ```json
-{ "jobs": [ { "url": "…", "title": "Go Backend Dev", "company": "…",
-              "location": "Toronto, Canada", "score": 0.83 } ] }
+{ "mode": "semantic", "jobs": [ { "url": "…", "title": "Go Backend Dev", "company": "…",
+               "location": "Toronto, Canada", "score": 0.83 } ] }
 ```
 
-Query params: `q` (required), `limit`, `days`.
+Query params: `q` (required), `limit`, `days`. The response includes
+`mode: "semantic"` or `mode: "keyword"` so consumers can tell which search ran —
+`keyword` means embeddings were unavailable (usually a missing
+`FREEINFERENCE_API_KEY`, see the env table below).
 
 ### `POST /pool/mark` — record what you did with a job
 
@@ -142,6 +145,9 @@ You normally don't need to set any of these — the defaults just work.
 | Variable | Default    | What it does                                    |
 |----------|------------|-------------------------------------------------|
 | `PORT`   | `3000`     | Port the daemon listens on (host side via compose: `PORT=8080 docker compose up -d`) |
+| `FREEINFERENCE_API_KEY` | _(unset)_ | Free embedding API key (bge-m3). Enables semantic search; **without it search runs keyword-only** and the log shows `[search] FREEINFERENCE_API_KEY missing — keyword fallback active`. Set it in your shell or a `.env` file next to `docker-compose.yml` — compose picks it up automatically. |
+| `FREEINFERENCE_URL` | `https://freeinference.org/v1/embeddings` | Embeddings endpoint (OpenAI-compatible). Only change for self-hosted/proxied endpoints. |
+| `FREEINFERENCE_MODEL` | `bge-m3` | Embedding model name. |
 
 ---
 
