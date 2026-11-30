@@ -9,10 +9,14 @@
     "smoke": "node test/smoke.mjs",
     "daemon": "node src/daemon.mjs",
     "pass": "node src/daemon.mjs --once",
-    "stats": "node -e \"import('./src/store.mjs').then(s=>console.log(JSON.stringify(s.stats(),null,2)))\""
+    "stats": "node -e \"import('./src/store.mjs').then(s=>console.log(JSON.stringify(s.stats(),null,2)))\"",
+    "verify:search": "node scripts/verify_search.mjs"
+  },
+  "dependencies": {
+    "sqlite-vec": "^0.1.7-alpha.3"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22"
   },
   "license": "MIT",
   "private": false

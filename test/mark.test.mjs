@@ -95,9 +95,11 @@ test('dashHtml returns the dashboard HTML file', () => {
   assert.match(html, /viewport/);
 });
 
-test('no new npm dependencies: package.json has zero runtime deps', async () => {
+test('no unjustified npm dependencies: only sqlite-vec is allowed (Issue A, ships the vec0 extension binary)', async () => {
   const pkg = JSON.parse(await import('node:fs').then ? (await import('node:fs')).readFileSync(new URL('../package.json', import.meta.url), 'utf8') : '{}');
-  assert.equal(Object.keys(pkg.dependencies || {}).length, 0);
+  const ALLOWED = new Set(['sqlite-vec']);
+  const unexpected = Object.keys(pkg.dependencies || {}).filter((d) => !ALLOWED.has(d));
+  assert.deepEqual(unexpected, []);
 });
 
 test('cleanup', () => { try { rmSync(dbDir, { recursive: true, force: true }); } catch { /* Windows keeps the sqlite file open until process exit */ } });
