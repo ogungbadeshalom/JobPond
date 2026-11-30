@@ -1,0 +1,12 @@
+[dash] dashboard file missing: ENOENT: no such file or directory, open 'C:\Users\NEW USER\.codeden\wt\jobpond\883b1fe7\app\dash\index.html'
+✔ expired_today counts jobs auto-expired by expireOld() within the last day (266.0845ms)
+✔ dashHtml fallback must not leak the error message (absolute path) into the HTML (30.332ms)
+✔ cleanup (504.6053ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 6575.3411
