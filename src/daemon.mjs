@@ -5,7 +5,7 @@
 //
 // Env:
 //   JOB_POOL_DB      sqlite path (default ../data/pool.db)
-//   POOL_PORT        /pool/stats HTTP port (default 3115)
+//   POOL_PORT        /pool/stats HTTP port (default: PORT or 3115)
 //   RIVER_HOURS      pass interval (default 1h)
 //   RIVER_FLOOR      fresh-job floor for the refill pass (default 500)
 //   RIVER_PROFILE    path to profile.json for fit scoring (default ./profile.json)
@@ -21,7 +21,7 @@ import { rankJobs, LOCAL_THRESHOLD } from './rerank.mjs';
 import { markJob, readBody, dashStats, dashHtml } from './mark.mjs'; // Issue B: write-back + dashboard
 import { handleSearchRoute } from './search.mjs'; // Issue A: /pool/search (append-only)
 
-const PORT = Number(process.env.POOL_PORT || 3115);
+const PORT = Number(process.env.POOL_PORT || process.env.PORT || 3115);
 const HOURS = Number(process.env.RIVER_HOURS || 1);
 const FLOOR = Number(process.env.RIVER_FLOOR || 500);
 const BASE_TERM = process.env.RIVER_TERM || 'software engineer';

@@ -2,11 +2,11 @@
 // Acceptance battery (issue #11): runs the SPEC endpoint checks against a live
 // base URL. Zero dependencies. Usage:
 //
-//   BASE=http://127.0.0.1:3115 node scripts/verify_acceptance.mjs
+//   node scripts/verify_acceptance.mjs   # BASE defaults to http://127.0.0.1:3000 (compose published port)
 //
 // Exits 0 only if every check passes. Safe to run on any machine, including
 // inside the container (`docker compose exec river node scripts/verify_acceptance.mjs`).
-const BASE = process.env.BASE || 'http://127.0.0.1:3115';
+const BASE = process.env.BASE || `http://127.0.0.1:${process.env.PORT || 3000}`;
 let failures = 0;
 const check = (name, ok, detail = '') => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  ' + detail : ''}`);
