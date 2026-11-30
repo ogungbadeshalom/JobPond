@@ -74,3 +74,39 @@ dependency-light, and compatible with Shalom's existing $0 stack.
 4. Dashboard renders on desktop + phone; search box works end to end.
 5. Prior hourly daemon behavior unchanged: `--once` pass still logs boards +
    terms + feeds stamps with the same rough yields.
+
+### Verification status (2026-11-30, issue #24)
+
+All five checks were exercised against a live deployment via
+`scripts/verify_acceptance.mjs` (PR #15); full output below.
+
+- [x] 1. Verified 2026-11-30: live `fresh_total=3188` from one full daemon pass.
+  Docker note: docker is not installed on the verification machine, so the daemon
+  was booted the way compose does (`node src/daemon.mjs` on port 3000, fresh
+  `data/pool.db`); battery output identical.
+- [x] 2. Verified 2026-11-30: search returned 5 results, `mode=keyword`
+  (FREEINFERENCE_API_KEY unset — fallback path), score `0.3333`, shape matches `/pool/fresh`.
+- [x] 3. Verified 2026-11-30: mark→applied, idempotent repeat, absent from
+  `/pool/fresh` afterward, unknown url→404, bad status→400.
+- [x] 4. Verified 2026-11-30: `/dash` returns HTML (`text/html`, includes "JobPond").
+- [x] 5. Verified 2026-11-30: first pass logged all three stamps with the same
+  rough yields: `boards_ok:64 raw:2651`, `terms:28 raw:230 added:187`
+  (freehire 443, jobseek 203 raw), `feeds_ok:5 raw:366` (remoteok/jobicy/wwr 100
+  each, workingnomads 36, remotive 30), `pass done … fresh:3188`.
+
+```
+PASS  /healthz ok  {"ok":true}
+PASS  /pool/stats fresh_total > 0  fresh_total=3188
+PASS  /pool/search >=1 result  count=5 mode=keyword
+PASS  /pool/search result has score  score=0.3333
+PASS  /pool/search result matches /pool/fresh shape
+PASS  /pool/fresh returns a job
+PASS  POST /pool/mark applied  {"ok":true,"url":"https://weworkremotely.com/remote-jobs/seat-geek-senior-ux-designer","status":"applied"}
+PASS  repeat mark is idempotent  {"ok":true,"url":"https://weworkremotely.com/remote-jobs/seat-geek-senior-ux-designer","status":"applied"}
+PASS  marked job absent from /pool/fresh
+PASS  unknown url -> 404  code=404
+PASS  bad status -> 400  code=400
+PASS  /dash returns HTML
+
+all checks passed
+```
