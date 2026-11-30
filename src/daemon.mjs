@@ -10,6 +10,7 @@
 //   RIVER_FLOOR      fresh-job floor for the refill pass (default 500)
 //   RIVER_PROFILE    path to profile.json for fit scoring (default ./profile.json)
 //   RERANK_URL       optional remote reranker (local scoring otherwise)
+//   POOL_MARK_TOKEN  optional. When set, POST /pool/mark requires `Authorization: Bearer <token>` (issue #29)
 import { createServer } from 'node:http';
 import { readFileSync, existsSync } from 'node:fs';
 import { runRiver, DEFAULT_SOURCES } from './pipeline.mjs';
@@ -26,6 +27,8 @@ const HOURS = Number(process.env.RIVER_HOURS || 1);
 const FLOOR = Number(process.env.RIVER_FLOOR || 500);
 const BASE_TERM = process.env.RIVER_TERM || 'software engineer';
 const PROFILE_PATH = process.env.RIVER_PROFILE || (existsSync('profile.json') ? 'profile.json' : null);
+// Optional bearer auth for the write-back route (issue #29). Unset => no auth, zero-config intact.
+const POOL_MARK_TOKEN = process.env.POOL_MARK_TOKEN || '';
 
 let profile = null;
 if (PROFILE_PATH) {
@@ -114,7 +117,9 @@ async function refillToFloor() {
 function makeServer() {
   return createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
-    res.setHeader('Access-Control-Allow-Origin', '*');
+    // Issue #29: mutating routes no longer advertise CORS to arbitrary origins;
+    // GET routes keep the wildcard so the dashboard and consumer agents still work.
+    if (req.method !== 'POST') res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Content-Type', 'application/json');
     const send = (code, obj) => { res.statusCode = code; res.end(JSON.stringify(obj)); };
     try {
@@ -138,6 +143,8 @@ function makeServer() {
         return send(200, { days, count: rows.length, jobs: rows });
       }
       if (url.pathname === '/pool/mark' && req.method === 'POST') {
+        // Issue #29: optional bearer auth — enforced before the body is read.
+        if (POOL_MARK_TOKEN && req.headers.authorization !== `Bearer ${POOL_MARK_TOKEN}`) return send(401, { error: 'unauthorized' });
         const b = await readBody(req);
         if (req.readBodyOversized) { send(413, { error: 'payload too large: body must be under 1 MB' }); req.socket.destroy(); return; }
         const r = markJob(b || {});
