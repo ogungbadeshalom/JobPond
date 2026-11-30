@@ -16,6 +16,9 @@ services:
       - FREEINFERENCE_API_KEY=${FREEINFERENCE_API_KEY:-}
       - FREEINFERENCE_URL=${FREEINFERENCE_URL:-}
       - FREEINFERENCE_MODEL=${FREEINFERENCE_MODEL:-}
+      # Optional: when set, POST /pool/mark requires `Authorization: Bearer <token>`.
+      # Unset = no auth (zero-config default). See README env table (issue #29).
+      - POOL_MARK_TOKEN=${POOL_MARK_TOKEN:-}
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
