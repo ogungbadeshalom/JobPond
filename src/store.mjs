@@ -11,7 +11,9 @@ let _db = null;
 export function poolDb() {
   if (_db) return _db;
   mkdirSync(dirname(DB_PATH), { recursive: true });
-  _db = new DatabaseSync(DB_PATH);
+  // allowExtension: needed by search.mjs to load sqlite-vec (Issue A). Loading
+  // only happens inside search.mjs's guarded vecReady(); harmless otherwise.
+  _db = new DatabaseSync(DB_PATH, { allowExtension: true });
   _db.exec(`
     CREATE TABLE IF NOT EXISTS candidates (
       url        TEXT PRIMARY KEY,
@@ -58,6 +60,7 @@ export function upsertCandidate(job) {
     job.job_url || '', dekey, job.company || '', job.title || '', job.location || '',
     job.source || '', job.description || '', now, now
   );
+  _notifyInserted({ url: job.job_url || '', title: job.title || '', company: job.company || '', location: job.location || '', source: job.source || '', description: job.description || '' });
   return 'added';
 }
 
@@ -119,4 +122,13 @@ export function freshJobs({ days = Number(process.env.FRESH_DAYS || 7), limit = 
   sql += ' ORDER BY last_seen DESC LIMIT ?';
   args.push(limit);
   return db.prepare(sql).all(...args);
+}
+// --- Issue A (semantic search) embed-on-insert hook registry. Additive only:
+// existing exports/shapes unchanged. search.mjs registers its embedder here.
+const _insertHooks = [];
+export function onCandidateInserted(fn) { if (typeof fn === 'function') _insertHooks.push(fn); }
+function _notifyInserted(job) {
+  for (const fn of _insertHooks) {
+    try { fn(job); } catch (e) { console.error('[pool] insert hook failed:', e.message); }
+  }
 }

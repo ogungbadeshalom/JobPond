@@ -19,6 +19,7 @@ import { expandTerms } from './expand.mjs';
 import { upsertMany, expireOld, stats, freshJobs, poolDb } from './store.mjs';
 import { rankJobs, LOCAL_THRESHOLD } from './rerank.mjs';
 import { markJob, readBody, dashStats, dashHtml } from './mark.mjs'; // Issue B: write-back + dashboard
+import { handleSearchRoute } from './search.mjs'; // Issue A: /pool/search (append-only)
 
 const PORT = Number(process.env.POOL_PORT || 3115);
 const HOURS = Number(process.env.RIVER_HOURS || 1);
@@ -136,6 +137,7 @@ function makeServer() {
       if (url.pathname === '/pool/mark' && req.method === 'POST') { const b = await readBody(req); const r = markJob(b || {}); return send(r.code, r.body); }
       if (url.pathname === '/dash') { res.setHeader('Content-Type', 'text/html; charset=utf-8'); return res.end(dashHtml()); }
       if (url.pathname === '/dash/stats') return send(200, dashStats());
+      if (url.pathname === '/pool/search') { const r = await handleSearchRoute(url); return r ? send(r.code, r.body) : send(404, { error: 'not found' }); } // Issue A (append-only)
       if (url.pathname === '/healthz') return send(200, { ok: true });
       send(404, { error: 'not found' });
     } catch (e) {
