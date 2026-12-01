@@ -7,11 +7,15 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { getFreePort } from './helpers/free-port.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const PORT = 3930;
-const BASE = `http://127.0.0.1:${PORT}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Runtime-discovered port: a parallel CI shard or a local dev daemon must not
+// break this test file (issue #37).
+const PORT = await getFreePort();
+const BASE = `http://127.0.0.1:${PORT}`;
 
 const dbDir = mkdtempSync(join(tmpdir(), `jobpond-hardening-${process.pid}-`));
 const child = spawn(process.execPath, ['src/daemon.mjs'], {

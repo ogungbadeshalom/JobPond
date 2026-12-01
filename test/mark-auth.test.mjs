@@ -9,17 +9,20 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { getFreePort } from './helpers/free-port.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Seed a throwaway DB in a short-lived child process (store.mjs caches its DB
 // path at import time, so seeding must happen in a fresh process), then spawn
-// the daemon with the given env on the given port and wait for /healthz.
-async function startDaemon(extraEnv, port) {
-  const dbDir = mkdtempSync(join(tmpdir(), `jobpond-mark-auth-${process.pid}-${port}-`));
+// the daemon with the given env on a runtime-discovered free port (issue #37:
+// hardcoded 3731-3734 collide with parallel runs / dev daemons) and wait for
+// /healthz.
+async function startDaemon(extraEnv) {
+  const dbDir = mkdtempSync(join(tmpdir(), `jobpond-mark-auth-${process.pid}-${Date.now()}-`));
   const dbPath = join(dbDir, 'pool.db');
-  const url = `https://jobs.example/auth-${port}`;
+  const url = `https://jobs.example/auth-${Date.now()}`;
   await new Promise((resolve, reject) => {
     const seed = spawn(process.execPath, ['-e', `
       const { poolDb, upsertCandidate } = await import('file://${ROOT.replaceAll(String.fromCharCode(92), '/')}src/store.mjs');
@@ -31,22 +34,33 @@ async function startDaemon(extraEnv, port) {
     seed.on('error', reject);
   });
 
-  const child = spawn(process.execPath, ['src/daemon.mjs'], {
-    cwd: ROOT,
-    env: { ...process.env, JOB_POOL_DB: dbPath, RIVER_HOURS: '9999', POOL_PORT: String(port), ...extraEnv },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let banner = '';
-  child.stdout.on('data', (d) => (banner += d));
-  child.stderr.on('data', (d) => (banner += d));
-  for (let i = 0; i < 30 && !banner.includes('listening') && !banner.includes('http=:'); i++) {
-    await sleep(500);
-    try {
-      const r = await fetch(`http://127.0.0.1:${port}/healthz`, { signal: AbortSignal.timeout(1500) });
-      if (r.ok) break;
-    } catch { /* not up yet */ }
+  // Ephemeral ports can be snatched between getFreePort() and the daemon's
+  // bind (TOCTOU); retry on a fresh port instead of failing spuriously (#37).
+  let lastBanner = '';
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const port = await getFreePort();
+    const child = spawn(process.execPath, ['src/daemon.mjs'], {
+      cwd: ROOT,
+      env: { ...process.env, JOB_POOL_DB: dbPath, RIVER_HOURS: '9999', POOL_PORT: String(port), ...extraEnv },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let banner = '';
+    child.stdout.on('data', (d) => (banner += d));
+    child.stderr.on('data', (d) => (banner += d));
+    let ok = false;
+    for (let i = 0; i < 30 && !ok; i++) {
+      await sleep(500);
+      try {
+        const r = await fetch(`http://127.0.0.1:${port}/healthz`, { signal: AbortSignal.timeout(1500) });
+        if (r.ok) { ok = true; break; }
+      } catch { /* not up yet */ }
+    }
+    lastBanner = banner;
+    if (ok) return { child, dbDir, base: `http://127.0.0.1:${port}`, url };
+    child.kill();
+    await sleep(300);
   }
-  return { child, dbDir, base: `http://127.0.0.1:${port}`, url };
+  throw new Error(`daemon never answered /healthz after 3 attempts; banner: ${lastBanner.slice(-400)}`);
 }
 
 async function stopDaemon(child, dbDir) {
@@ -60,7 +74,7 @@ const post = (base, body, headers = {}) =>
     .then(async (r) => ({ code: r.status, acao: r.headers.get('access-control-allow-origin'), body: await r.json().catch(() => null) }));
 
 test('without POOL_MARK_TOKEN: POST /pool/mark works with no auth header and no CORS wildcard on the response (issue #29)', async () => {
-  const d = await startDaemon({}, 3731);
+  const d = await startDaemon({});
   try {
     const r = await post(d.base, { url: d.url, status: 'applied' });
     assert.equal(r.code, 200, `expected 200, got ${r.code}: ${JSON.stringify(r.body)}`);
@@ -73,7 +87,7 @@ test('without POOL_MARK_TOKEN: POST /pool/mark works with no auth header and no 
 });
 
 test('with POOL_MARK_TOKEN: missing header -> 401 unauthorized', async () => {
-  const d = await startDaemon({ POOL_MARK_TOKEN: 's3cret' }, 3732);
+  const d = await startDaemon({ POOL_MARK_TOKEN: 's3cret' });
   try {
     const r = await post(d.base, { url: d.url, status: 'applied' });
     assert.equal(r.code, 401);
@@ -82,7 +96,7 @@ test('with POOL_MARK_TOKEN: missing header -> 401 unauthorized', async () => {
 });
 
 test('with POOL_MARK_TOKEN: wrong token -> 401 unauthorized', async () => {
-  const d = await startDaemon({ POOL_MARK_TOKEN: 's3cret' }, 3733);
+  const d = await startDaemon({ POOL_MARK_TOKEN: 's3cret' });
   try {
     const r = await post(d.base, { url: d.url, status: 'applied' }, { authorization: 'Bearer wrong' });
     assert.equal(r.code, 401);
@@ -94,7 +108,7 @@ test('with POOL_MARK_TOKEN: wrong token -> 401 unauthorized', async () => {
 });
 
 test('with POOL_MARK_TOKEN: correct Bearer token -> 200 and mark recorded', async () => {
-  const d = await startDaemon({ POOL_MARK_TOKEN: 's3cret' }, 3734);
+  const d = await startDaemon({ POOL_MARK_TOKEN: 's3cret' });
   try {
     const r = await post(d.base, { url: d.url, status: 'applied' }, { authorization: 'Bearer s3cret' });
     assert.equal(r.code, 200, `expected 200, got ${r.code}: ${JSON.stringify(r.body)}`);

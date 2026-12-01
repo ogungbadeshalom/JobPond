@@ -10,10 +10,12 @@
 //      starts the daemon and requires /healthz to answer 200.
 //
 //   node test/repro_22_docker_image_contents.mjs
-import { rmSync, mkdirSync, cpSync, readFileSync, existsSync } from 'node:fs';
+import { rmSync, mkdirSync, cpSync, readFileSync, existsSync, mkdtempSync } from 'node:fs';
 import { execFileSync, spawn } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { getFreePort } from './helpers/free-port.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url)) + '/..';
 const fail = (m) => { console.error('FAIL: ' + m); process.exit(1); };
@@ -30,9 +32,9 @@ if (!/^node_modules$/m.test(ignores)) {
 }
 
 // --- 2. simulate the image: tracked files + npm ci, daemon must start ----
-const staged = join(root, '.repro-image');
-rmSync(staged, { recursive: true, force: true });
-mkdirSync(staged);
+// Per-run staging dir in the OS temp folder: a fixed path inside the repo
+// collides when two `node --test` runs execute concurrently (issue #37).
+const staged = mkdtempSync(join(tmpdir(), 'jobpond-repro-image-'));
 // `COPY . .` with .dockerignore applied: everything except ignored paths.
 const tracked = execFileSync('git', ['ls-files'], { cwd: root }).toString().trim().split(/\r?\n/);
 for (const f of tracked) {
@@ -54,10 +56,13 @@ const npmCmd = isWin
   : 'npm';
 execFileSync(npmCmd, ['ci', '--omit=dev'], { cwd: staged, stdio: 'inherit', shell: isWin });
 
-// Start the daemon exactly as the image CMD does; /healthz must answer 200.
+// Start the daemon exactly as the image CMD does (runtime-discovered port in
+// place of the container's published :3000 — issue #37: fixed ports collide
+// with parallel runs); /healthz must answer 200.
+const port = await getFreePort();
 const proc = spawn(process.execPath, ['src/daemon.mjs'], {
   cwd: staged,
-  env: { ...process.env, PORT: '3999', POOL_PORT: '3999', JOB_POOL_DB: join(staged, 'data', 'pool.db') },
+  env: { ...process.env, PORT: String(port), POOL_PORT: String(port), JOB_POOL_DB: join(staged, 'data', 'pool.db') },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 let out = '';
@@ -66,7 +71,7 @@ proc.stderr.on('data', (d) => (out += d));
 
 const healthz = async () => {
   try {
-    const r = await fetch('http://127.0.0.1:3999/healthz');
+    const r = await fetch(`http://127.0.0.1:${port}/healthz`);
     return r.status;
   } catch { return 0; }
 };
