@@ -20,7 +20,11 @@ test('npm test script uses node --test auto-discovery (Node 22 safe)', () => {
 });
 
 test('test/ contains only hermetic *.test.mjs files — no live-network scripts', () => {
-  const files = readdirSync(join(root, 'test')).filter((f) => !f.startsWith('.'));
+  // Directories (e.g. test/helpers/) hold shared non-executed modules and are
+  // never auto-run by node --test; only top-level files must be *.test.mjs.
+  const files = readdirSync(join(root, 'test'), { withFileTypes: true })
+    .filter((e) => !e.name.startsWith('.') && e.isFile())
+    .map((e) => e.name);
   for (const f of files) {
     assert.match(f, /\.test\.mjs$/, `${f} in test/ would be picked up by node --test; move live-network scripts to scripts/`);
   }
