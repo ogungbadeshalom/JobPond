@@ -132,7 +132,9 @@ function makeServer() {
       if (url.pathname === '/pool/fresh') {
         const daysParam = url.searchParams.get('days') || process.env.FRESH_DAYS || 7;
         const days = Number(daysParam);
-        if (!Number.isFinite(days)) return send(400, { error: `bad request: days must be a number (got "${url.searchParams.get('days')}")` });
+        // Issue #38: sane positive range — 0, negatives and absurd values are 400s
+        // (they used to reach node:sqlite and come back as 500s). 0 < days <= 365.
+        if (!Number.isFinite(days) || days <= 0 || days > 365) return send(400, { error: `bad request: days must be a number between 1 and 365 (got "${url.searchParams.get('days')}")` });
         // clamp limit like /pool/search; non-numeric limit falls back to the default
         const limit = Math.max(1, Math.min(200, Number(url.searchParams.get('limit') || 100)));
         const source = url.searchParams.get('source');

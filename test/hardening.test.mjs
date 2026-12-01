@@ -59,8 +59,9 @@ test('security-2: 500 body must not leak db path or SQL (trigger: NaN limit)', a
 });
 
 test('security-2: an internal 500 must not echo raw error text (db path / SQL)', async () => {
-  // Force a handler error: absurd days value reaches node:sqlite bind, which throws.
-  const r = await fetch(`${BASE}/pool/fresh?days=99999999999999999999999&limit=abc`);
+  // Force a handler error: NaN limit reaches node:sqlite bind, which throws.
+  // (Issue #38: absurd days values are now a 400 — this can no longer be the trigger.)
+  const r = await fetch(`${BASE}/pool/fresh?limit=abc&days=7`);
   const text = await r.text();
   console.error('[hardening] huge days ->', r.status, text.slice(0, 300));
   assert.ok(!text.includes('pool.db'), '500 response leaks the db path: ' + text);
@@ -83,6 +84,77 @@ test('bugs-6: oversized /pool/mark body gets a clean 413, not a connection reset
   }
   console.error('[hardening] oversized body ->', JSON.stringify(outcome).slice(0, 200));
   assert.equal(outcome.status, 413, 'expected a clean 413 response, got: ' + JSON.stringify(outcome));
+  // test_gaps-3: the JSON error body is a stated contract — assert it exactly.
+  assert.deepEqual(JSON.parse(outcome.body), { error: 'payload too large: body must be under 1 MB' });
+});
+
+test('test_gaps-3: body just under the 1 MB cap (~900KB) still processes normally', async () => {
+  const big = 'x'.repeat(900 * 1024);
+  const r = await fetch(`${BASE}/pool/mark`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ url: 'https://jobs.example/big', status: 'applied' }) + big,
+    signal: AbortSignal.timeout(10_000),
+  });
+  const body = await r.json();
+  console.error('[hardening] ~900KB body ->', r.status, JSON.stringify(body).slice(0, 200));
+  // markJob validates {url,status} — extra padding makes it 400 (bad request), NOT 413.
+  assert.equal(r.status, 400, 'sub-cap body must not hit the 413 path, got: ' + r.status);
+  assert.ok(!String(body.error || '').includes('payload too large'), 'sub-cap body must not be called oversized');
+});
+
+// test_gaps-4: the two stats routes are stated contracts — pin their shapes.
+test('test_gaps-4: /pool/stats body contains fresh_total, fresh_week, added_today, expired_today, ts, threshold', async () => {
+  const r = await fetch(`${BASE}/pool/stats`);
+  assert.equal(r.status, 200);
+  const body = await r.json();
+  for (const key of ['fresh_total', 'fresh_week', 'added_today', 'expired_today', 'ts', 'threshold']) {
+    assert.ok(Object.hasOwn(body, key), `/pool/stats is missing "${key}": ${JSON.stringify(body)}`);
+  }
+  assert.equal(typeof body.ts, 'number');
+  assert.equal(typeof body.threshold, 'number');
+});
+
+test('test_gaps-4: /dash/stats equals core stats() keys plus applied', async () => {
+  const [statsRes, dashRes] = await Promise.all([
+    fetch(`${BASE}/pool/stats`),
+    fetch(`${BASE}/dash/stats`),
+  ]);
+  const stats = await statsRes.json();
+  const dash = await dashRes.json();
+  assert.equal(dashRes.status, 200);
+  // dash/stats = stats() + applied; strip the route-added ts/threshold from /pool/stats.
+  const { ts, threshold, ...core } = stats;
+  assert.deepEqual({ ...dash, applied: dash.applied }, dash); // sanity: applied present
+  assert.ok(Object.hasOwn(dash, 'applied'), '/dash/stats missing "applied"');
+  assert.equal(dash.applied, core.applied ?? dash.applied);
+  const dashKeys = Object.keys(dash).sort();
+  const expectedKeys = [...Object.keys(core), 'applied'].sort();
+  assert.deepEqual(dashKeys, expectedKeys, `/dash/stats shape drift: ${dashKeys} vs stats()+applied`);
+});
+
+// test_gaps-5: days-range validation — 0, negatives and absurd values are 400s; only sane positive days reach SQLite.
+test('test_gaps-5: /pool/fresh?days=0 -> 400', async () => {
+  const r = await fetch(`${BASE}/pool/fresh?days=0`);
+  assert.equal(r.status, 400, 'days=0 must be rejected, got ' + r.status);
+});
+test('test_gaps-5: /pool/fresh?days=-5 -> 400', async () => {
+  const r = await fetch(`${BASE}/pool/fresh?days=-5`);
+  assert.equal(r.status, 400, 'days=-5 must be rejected, got ' + r.status);
+});
+test('test_gaps-5: /pool/fresh?days=1e21 -> 400 (was a 500 in SQLite)', async () => {
+  const r = await fetch(`${BASE}/pool/fresh?days=1e21`);
+  assert.equal(r.status, 400, 'days=1e21 must be rejected, got ' + r.status);
+});
+test('test_gaps-5: /pool/fresh?days=365 -> 200 (boundary stays valid)', async () => {
+  const r = await fetch(`${BASE}/pool/fresh?days=365`);
+  assert.equal(r.status, 200, 'days=365 must remain valid, got ' + r.status);
+  const body = await r.json();
+  assert.equal(body.days, 365);
+});
+test('test_gaps-5: /pool/fresh?days=366 -> 400 (just past boundary)', async () => {
+  const r = await fetch(`${BASE}/pool/fresh?days=366`);
+  assert.equal(r.status, 400, 'days=366 must be rejected, got ' + r.status);
 });
 
 test('cleanup', () => {
