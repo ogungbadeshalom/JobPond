@@ -47,20 +47,31 @@ async function startDaemon(extraEnv) {
     let banner = '';
     child.stdout.on('data', (d) => (banner += d));
     child.stderr.on('data', (d) => (banner += d));
+    // Issue #44: require TWO consecutive ok /healthz responses. Under parallel
+    // load a single ok can land while the accept loop is still warming (or the
+    // process is about to die after a partial start), so the first real request
+    // after startDaemon() returned could still hit ECONNREFUSED. A second
+    // consecutive ok confirms the listener is stable, not just momentarily up.
     let ok = false;
-    for (let i = 0; i < 30 && !ok; i++) {
+    let consecutive = 0;
+    for (let i = 0; i < 40 && !ok; i++) {
       await sleep(500);
       try {
         const r = await fetch(`http://127.0.0.1:${port}/healthz`, { signal: AbortSignal.timeout(1500) });
-        if (r.ok) { ok = true; break; }
-      } catch { /* not up yet */ }
+        if (r.ok) {
+          consecutive += 1;
+          if (consecutive >= 2) ok = true;
+          continue; // confirmed once — poll again immediately to confirm stability
+        }
+      } catch { /* not up yet (ECONNREFUSED / timeout all absorbed) */ }
+      consecutive = 0; // a failed/aborted probe resets the streak
     }
     lastBanner = banner;
     if (ok) return { child, dbDir, base: `http://127.0.0.1:${port}`, url };
     child.kill();
     await sleep(300);
   }
-  throw new Error(`daemon never answered /healthz after 3 attempts; banner: ${lastBanner.slice(-400)}`);
+  throw new Error(`daemon never answered /healthz twice consecutively after 3 attempts; banner: ${lastBanner.slice(-400)}`);
 }
 
 async function stopDaemon(child, dbDir) {
@@ -73,10 +84,26 @@ const post = (base, body, headers = {}) =>
   fetch(`${base}/pool/mark`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) })
     .then(async (r) => ({ code: r.status, acao: r.headers.get('access-control-allow-origin'), body: await r.json().catch(() => null) }));
 
+// Issue #44: the first real request after startDaemon() returns is the one that
+// flaked (ECONNREFUSED surfacing past the readiness check under parallel load).
+// Retry transient connection-level failures a few times before giving up —
+// HTTP error statuses (401/400/404) are real responses and are returned as-is.
+const TRANSIENT = /ECONNREFUSED|ECONNRESET|EADDRNOTAVAIL|EPIPE|UND_ERR|terminated|network/;
+async function firstPost(base, body, headers = {}, attempts = 4) {
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await post(base, body, headers);
+    } catch (e) {
+      if (i === attempts - 1 || !TRANSIENT.test(String(e?.cause?.code || e?.code || e?.message))) throw e;
+      await sleep(250);
+    }
+  }
+}
+
 test('without POOL_MARK_TOKEN: POST /pool/mark works with no auth header and no CORS wildcard on the response (issue #29)', async () => {
   const d = await startDaemon({});
   try {
-    const r = await post(d.base, { url: d.url, status: 'applied' });
+    const r = await firstPost(d.base, { url: d.url, status: 'applied' });
     assert.equal(r.code, 200, `expected 200, got ${r.code}: ${JSON.stringify(r.body)}`);
     assert.deepEqual(r.body, { ok: true, url: d.url, status: 'applied' });
     assert.equal(r.acao, null, 'POST /pool/mark must not set Access-Control-Allow-Origin');
@@ -89,7 +116,7 @@ test('without POOL_MARK_TOKEN: POST /pool/mark works with no auth header and no 
 test('with POOL_MARK_TOKEN: missing header -> 401 unauthorized', async () => {
   const d = await startDaemon({ POOL_MARK_TOKEN: 's3cret' });
   try {
-    const r = await post(d.base, { url: d.url, status: 'applied' });
+    const r = await firstPost(d.base, { url: d.url, status: 'applied' });
     assert.equal(r.code, 401);
     assert.deepEqual(r.body, { error: 'unauthorized' });
   } finally { await stopDaemon(d.child, d.dbDir); }
@@ -98,7 +125,7 @@ test('with POOL_MARK_TOKEN: missing header -> 401 unauthorized', async () => {
 test('with POOL_MARK_TOKEN: wrong token -> 401 unauthorized', async () => {
   const d = await startDaemon({ POOL_MARK_TOKEN: 's3cret' });
   try {
-    const r = await post(d.base, { url: d.url, status: 'applied' }, { authorization: 'Bearer wrong' });
+    const r = await firstPost(d.base, { url: d.url, status: 'applied' }, { authorization: 'Bearer wrong' });
     assert.equal(r.code, 401);
     assert.deepEqual(r.body, { error: 'unauthorized' });
     // and the mark was NOT recorded
@@ -110,7 +137,7 @@ test('with POOL_MARK_TOKEN: wrong token -> 401 unauthorized', async () => {
 test('test_gaps-2: wrong-scheme Authorization (Basic) -> 401, not accepted', async () => {
   const d = await startDaemon({ POOL_MARK_TOKEN: 's3cret' }, 3735);
   try {
-    const r = await post(d.base, { url: d.url, status: 'applied' }, { authorization: 'Basic xyz' });
+    const r = await firstPost(d.base, { url: d.url, status: 'applied' }, { authorization: 'Basic xyz' });
     assert.equal(r.code, 401, `Basic scheme must be rejected, got ${r.code}`);
     assert.deepEqual(r.body, { error: 'unauthorized' });
   } finally { await stopDaemon(d.child, d.dbDir); }
@@ -119,7 +146,7 @@ test('test_gaps-2: wrong-scheme Authorization (Basic) -> 401, not accepted', asy
 test('test_gaps-2: lowercase "bearer" scheme -> 401 (scheme is case-sensitive)', async () => {
   const d = await startDaemon({ POOL_MARK_TOKEN: 's3cret' }, 3736);
   try {
-    const r = await post(d.base, { url: d.url, status: 'applied' }, { authorization: 'bearer s3cret' });
+    const r = await firstPost(d.base, { url: d.url, status: 'applied' }, { authorization: 'bearer s3cret' });
     assert.equal(r.code, 401, `lowercase bearer must be rejected, got ${r.code}`);
     assert.deepEqual(r.body, { error: 'unauthorized' });
   } finally { await stopDaemon(d.child, d.dbDir); }
@@ -128,7 +155,7 @@ test('test_gaps-2: lowercase "bearer" scheme -> 401 (scheme is case-sensitive)',
 test('test_gaps-2: different-length token -> 401 via a live request (constant-time check is real, not source-only)', async () => {
   const d = await startDaemon({ POOL_MARK_TOKEN: 's3cret' }, 3737);
   try {
-    const r = await post(d.base, { url: d.url, status: 'applied' }, { authorization: 'Bearer s3crett' });
+    const r = await firstPost(d.base, { url: d.url, status: 'applied' }, { authorization: 'Bearer s3crett' });
     assert.equal(r.code, 401, `mismatched-length token must be rejected, got ${r.code}`);
     assert.deepEqual(r.body, { error: 'unauthorized' });
     const fresh = await fetch(`${d.base}/pool/fresh?days=7`).then((r) => r.json());
@@ -139,7 +166,7 @@ test('test_gaps-2: different-length token -> 401 via a live request (constant-ti
 test('with POOL_MARK_TOKEN: correct Bearer token -> 200 and mark recorded', async () => {
   const d = await startDaemon({ POOL_MARK_TOKEN: 's3cret' });
   try {
-    const r = await post(d.base, { url: d.url, status: 'applied' }, { authorization: 'Bearer s3cret' });
+    const r = await firstPost(d.base, { url: d.url, status: 'applied' }, { authorization: 'Bearer s3cret' });
     assert.equal(r.code, 200, `expected 200, got ${r.code}: ${JSON.stringify(r.body)}`);
     assert.deepEqual(r.body, { ok: true, url: d.url, status: 'applied' });
     const fresh = await fetch(`${d.base}/pool/fresh?days=7`).then((r) => r.json());
