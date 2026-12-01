@@ -12,6 +12,7 @@
 //   RERANK_URL       optional remote reranker (local scoring otherwise)
 //   POOL_MARK_TOKEN  optional. When set, POST /pool/mark requires `Authorization: Bearer <token>` (issue #29)
 import { createServer } from 'node:http';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { readFileSync, existsSync } from 'node:fs';
 import { runRiver, DEFAULT_SOURCES } from './pipeline.mjs';
 import { fetchAllBoards } from './boards.mjs';
@@ -29,6 +30,10 @@ const BASE_TERM = process.env.RIVER_TERM || 'software engineer';
 const PROFILE_PATH = process.env.RIVER_PROFILE || (existsSync('profile.json') ? 'profile.json' : null);
 // Optional bearer auth for the write-back route (issue #29). Unset => no auth, zero-config intact.
 const POOL_MARK_TOKEN = process.env.POOL_MARK_TOKEN || '';
+// Issue #35: constant-time bearer check — sha256 both sides so buffers are always
+// equal length (timingSafeEqual throws on length mismatch), then timingSafeEqual.
+const safeBearerEqual = (a, b) =>
+  timingSafeEqual(createHash('sha256').update(a).digest(), createHash('sha256').update(b).digest());
 
 let profile = null;
 if (PROFILE_PATH) {
@@ -144,7 +149,7 @@ function makeServer() {
       }
       if (url.pathname === '/pool/mark' && req.method === 'POST') {
         // Issue #29: optional bearer auth — enforced before the body is read.
-        if (POOL_MARK_TOKEN && req.headers.authorization !== `Bearer ${POOL_MARK_TOKEN}`) return send(401, { error: 'unauthorized' });
+        if (POOL_MARK_TOKEN && !safeBearerEqual(req.headers.authorization || '', `Bearer ${POOL_MARK_TOKEN}`)) return send(401, { error: 'unauthorized' });
         const b = await readBody(req);
         if (req.readBodyOversized) { send(413, { error: 'payload too large: body must be under 1 MB' }); req.socket.destroy(); return; }
         const r = markJob(b || {});
