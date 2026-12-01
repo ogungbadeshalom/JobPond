@@ -93,6 +93,35 @@ test('with POOL_MARK_TOKEN: wrong token -> 401 unauthorized', async () => {
   } finally { await stopDaemon(d.child, d.dbDir); }
 });
 
+test('test_gaps-2: wrong-scheme Authorization (Basic) -> 401, not accepted', async () => {
+  const d = await startDaemon({ POOL_MARK_TOKEN: 's3cret' }, 3735);
+  try {
+    const r = await post(d.base, { url: d.url, status: 'applied' }, { authorization: 'Basic xyz' });
+    assert.equal(r.code, 401, `Basic scheme must be rejected, got ${r.code}`);
+    assert.deepEqual(r.body, { error: 'unauthorized' });
+  } finally { await stopDaemon(d.child, d.dbDir); }
+});
+
+test('test_gaps-2: lowercase "bearer" scheme -> 401 (scheme is case-sensitive)', async () => {
+  const d = await startDaemon({ POOL_MARK_TOKEN: 's3cret' }, 3736);
+  try {
+    const r = await post(d.base, { url: d.url, status: 'applied' }, { authorization: 'bearer s3cret' });
+    assert.equal(r.code, 401, `lowercase bearer must be rejected, got ${r.code}`);
+    assert.deepEqual(r.body, { error: 'unauthorized' });
+  } finally { await stopDaemon(d.child, d.dbDir); }
+});
+
+test('test_gaps-2: different-length token -> 401 via a live request (constant-time check is real, not source-only)', async () => {
+  const d = await startDaemon({ POOL_MARK_TOKEN: 's3cret' }, 3737);
+  try {
+    const r = await post(d.base, { url: d.url, status: 'applied' }, { authorization: 'Bearer s3crett' });
+    assert.equal(r.code, 401, `mismatched-length token must be rejected, got ${r.code}`);
+    assert.deepEqual(r.body, { error: 'unauthorized' });
+    const fresh = await fetch(`${d.base}/pool/fresh?days=7`).then((r) => r.json());
+    assert.ok(fresh.jobs.some((j) => j.url === d.url), 'job must stay fresh after rejected mark');
+  } finally { await stopDaemon(d.child, d.dbDir); }
+});
+
 test('with POOL_MARK_TOKEN: correct Bearer token -> 200 and mark recorded', async () => {
   const d = await startDaemon({ POOL_MARK_TOKEN: 's3cret' }, 3734);
   try {
