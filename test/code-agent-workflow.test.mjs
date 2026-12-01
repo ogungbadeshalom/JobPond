@@ -41,3 +41,20 @@ test('code-agent job guards on configured API key secrets', () => {
   // both secret references should sit under `!= ''` checks.
   assert.match(guard, /!=\s*''/, 'guard must check secrets are non-empty');
 });
+
+// Regression test for issue #43: `uses: potproject/code-agent@main` pins the
+// action to a moving branch, so any upstream push runs arbitrary action code
+// in this repo's CI with the workflow token. Third-party actions must be
+// pinned to a full commit SHA.
+test('potproject/code-agent is pinned to a commit SHA, not a branch', () => {
+  const yaml = readFileSync(workflowPath, 'utf8');
+  const usesMatch = yaml.match(/uses:\s*potproject\/code-agent@(\S+)/);
+  assert.ok(usesMatch, 'workflow must use potproject/code-agent');
+  const ref = usesMatch[1];
+  assert.doesNotMatch(
+    ref,
+    /^(main|master|latest)$/i,
+    'action must not be pinned to a moving branch ref'
+  );
+  assert.match(ref, /^[0-9a-f]{40}$/, 'action must be pinned to a full 40-char commit SHA');
+});
