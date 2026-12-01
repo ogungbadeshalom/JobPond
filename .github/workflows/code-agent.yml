@@ -35,7 +35,12 @@ jobs:
     if: ${{ github.event.sender.type != 'Bot' && (secrets.ANTHROPIC_API_KEY != '' || secrets.OPENAI_API_KEY != '') }}
     timeout-minutes: 30
     steps:
-      - uses: potproject/code-agent@main
+      # Pinned to a full commit SHA (upstream main as of 2025-04-30, the
+      # release used before this pin). A @main pin would let any upstream push
+      # run arbitrary action code in this repo's CI with our workflow token.
+      # To bump: `git ls-remote https://github.com/potproject/code-agent main`
+      # and update the SHA below.
+      - uses: potproject/code-agent@8b17068f090ddc32ccb05956e08f9ca9f740fdab
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
