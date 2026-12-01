@@ -30,7 +30,9 @@ concurrency:
 jobs:
   code-agent:
     runs-on: ubuntu-latest
-    if: ${{ github.event.sender.type != 'Bot' }}
+    # Skip (instead of failing with "API Key is required") until the owner
+    # adds at least one of the API-key secrets. Keeps required checks green.
+    if: ${{ github.event.sender.type != 'Bot' && (secrets.ANTHROPIC_API_KEY != '' || secrets.OPENAI_API_KEY != '') }}
     timeout-minutes: 30
     steps:
       - uses: potproject/code-agent@main
