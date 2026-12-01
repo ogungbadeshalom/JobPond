@@ -1,0 +1,40 @@
+name: Code Agent
+
+# 24/7 software factory on GitHub's own runners: comment /claude or /codex on
+# any issue or PR and the agent works in-repo and opens a PR, then keeps
+# iterating on review feedback. Runs on this repo's Actions minutes (free for
+# public), billed to the repo secrets below (no box, no tunnel, no downtime).
+#
+# Secrets required:
+#   ANTHROPIC_API_KEY  -> enables /claude (Claude Code)
+#   OPENAI_API_KEY     -> enables /codex  (OpenAI Codex)
+# One key is enough; both makes both commands work.
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+on:
+  issues:
+    types: [opened]
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+
+concurrency:
+  group: code-agent-${{ github.event.issue && github.event.issue.number || github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  code-agent:
+    runs-on: ubuntu-latest
+    if: ${{ github.event.sender.type != 'Bot' }}
+    timeout-minutes: 30
+    steps:
+      - uses: potproject/code-agent@main
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
