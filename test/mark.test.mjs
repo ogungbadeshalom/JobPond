@@ -95,6 +95,18 @@ test('dashHtml returns the dashboard HTML file', () => {
   assert.match(html, /viewport/);
 });
 
+test('dashboard cards carry applied/skipped mark buttons wired to POST /pool/mark (issue #47)', () => {
+  const html = dashHtml();
+  // buttons with data-mark attributes per card
+  assert.match(html, /data-mark="(applied|skipped)"/, 'job cards must render mark buttons');
+  // the click handler POSTs {url, status} to /pool/mark
+  assert.match(html, /\/pool\/mark/, 'mark handler must target /pool/mark');
+  assert.match(html, /method:\s*'POST'/, 'mark handler must use POST');
+  // POOL_MARK_TOKEN support: bearer header from a stored token
+  assert.match(html, /Authorization/, 'mark requests must send an Authorization header when a token is configured');
+  assert.match(html, /localStorage/, 'mark token is kept in localStorage between visits');
+});
+
 test('no unjustified npm dependencies: only sqlite-vec is allowed (Issue A, ships the vec0 extension binary)', async () => {
   const pkg = JSON.parse(await import('node:fs').then ? (await import('node:fs')).readFileSync(new URL('../package.json', import.meta.url), 'utf8') : '{}');
   const ALLOWED = new Set(['sqlite-vec']);

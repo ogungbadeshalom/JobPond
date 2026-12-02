@@ -239,6 +239,13 @@ Open **http://localhost:3000/dash** in any browser. It shows freshest jobs,
 per-source yield bars, added/expired counts, how many you've applied to, and
 one search box that uses `/pool/search`.
 
+Each job card has **Applied** and **Skipped** buttons: click one to record the
+outcome via `POST /pool/mark` — no curl needed. The Applied count updates
+right away, and marked jobs stop appearing as fresh. If `POOL_MARK_TOKEN` is
+set on the daemon, paste the token into the "Mark token" box on the dashboard
+(it is remembered in your browser and sent as the bearer token); without it,
+marks return `401` with a hint to set the token.
+
 ---
 
 ## Environment variables
@@ -251,7 +258,7 @@ You normally don't need to set any of these — the defaults just work.
 | `FREEINFERENCE_API_KEY` | _(unset)_ | Free embedding API key (bge-m3). Enables semantic search; **without it search runs keyword-only** and the log shows `[search] FREEINFERENCE_API_KEY missing — keyword fallback active`. Set it in your shell or a `.env` file next to `docker-compose.yml` — compose picks it up automatically. |
 | `FREEINFERENCE_URL` | `https://freeinference.org/v1/embeddings` | Embeddings endpoint (OpenAI-compatible). Only change for self-hosted/proxied endpoints. |
 | `FREEINFERENCE_MODEL` | `bge-m3` | Embedding model name. |
-| `POOL_MARK_TOKEN` | _(unset)_ | Optional. When set, `POST /pool/mark` requires `Authorization: Bearer <token>` (e.g. `curl -X POST .../pool/mark -H "Authorization: Bearer s3cret" ...`); missing or wrong tokens get `401 {"error":"unauthorized"}`. When unset the endpoint is open, exactly as before — zero-config stays intact. Use it whenever the daemon is reachable from more than localhost. GET routes (`/pool/stats`, `/pool/fresh`, `/dash`) are unaffected. |
+| `POOL_MARK_TOKEN` | _(unset)_ | Optional. When set, `POST /pool/mark` requires `Authorization: Bearer <token>` (e.g. `curl -X POST .../pool/mark -H "Authorization: Bearer s3cret" ...`); missing or wrong tokens get `401 {"error":"unauthorized"}`. When unset the endpoint is open, exactly as before — zero-config stays intact. Use it whenever the daemon is reachable from more than localhost. GET routes (`/pool/stats`, `/pool/fresh`, `/dash`) are unaffected. The dashboard's mark buttons pick this up too: paste the token into the "Mark token" box on `/dash` and it is sent automatically. |
 
 ---
 

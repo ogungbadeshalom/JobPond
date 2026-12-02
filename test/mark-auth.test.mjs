@@ -134,6 +134,26 @@ test('with POOL_MARK_TOKEN: wrong token -> 401 unauthorized', async () => {
   } finally { await stopDaemon(d.child, d.dbDir); }
 });
 
+test('issue #47: served /dash HTML carries mark buttons; POST with the dashboard bearer flow succeeds end-to-end', async () => {
+  const d = await startDaemon({ POOL_MARK_TOKEN: 'dash-token' });
+  try {
+    // the dashboard the browser receives has the mark wiring
+    const html = await fetch(`${d.base}/dash`).then((r) => r.text());
+    assert.match(html, /data-mark="applied"/);
+    assert.match(html, /data-mark="skipped"/);
+    assert.match(html, /\/pool\/mark/);
+    // as the UI does: no token -> 401 with a JSON error the card can show
+    const noTok = await firstPost(d.base, { url: d.url, status: 'applied' });
+    assert.equal(noTok.code, 401);
+    // with the token from the localStorage input -> 200, job leaves /pool/fresh
+    const ok = await firstPost(d.base, { url: d.url, status: 'skipped' }, { Authorization: 'Bearer dash-token' });
+    assert.equal(ok.code, 200, `expected 200, got ${ok.code}: ${JSON.stringify(ok.body)}`);
+    assert.deepEqual(ok.body, { ok: true, url: d.url, status: 'skipped' });
+    const fresh = await fetch(`${d.base}/pool/fresh?days=7`).then((r) => r.json());
+    assert.ok(!fresh.jobs.some((j) => j.url === d.url), 'marked job must leave /pool/fresh');
+  } finally { await stopDaemon(d.child, d.dbDir); }
+});
+
 test('test_gaps-2: wrong-scheme Authorization (Basic) -> 401, not accepted', async () => {
   const d = await startDaemon({ POOL_MARK_TOKEN: 's3cret' }, 3735);
   try {
