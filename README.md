@@ -74,9 +74,26 @@ curl http://localhost:3000/pool/stats
 ```
 
 ```json
-{ "fresh_total": 312, "total": 2900, "expired_total": 41,
-  "applied_total": 7, "per_source": { "board-x": 120, "feed-y": 90 } }
+{
+  "total": 3,
+  "fresh_total": 3,
+  "fresh_week": 3,
+  "added_today": 3,
+  "seen_today": 3,
+  "expired_today": 0,
+  "by_source": [
+    { "source": "board-x", "n": 2 },
+    { "source": "feed-y", "n": 1 }
+  ],
+  "db": "/path/to/pool.db",
+  "ts": 1796201210644,
+  "threshold": 0.12
+}
 ```
+
+(The live response also repeats `total`, `fresh_total` and the day counters
+shown above; how many you've **applied** to is on `GET /dash/stats` — see
+below.)
 
 ### `GET /pool/fresh` — fresh jobs, not yet touched
 
@@ -88,11 +105,40 @@ curl "http://localhost:3000/pool/fresh?limit=20&days=7"
 ```
 
 ```json
-{ "jobs": [ { "url": "…", "title": "Backend Engineer", "company": "…",
-              "location": "…", "source": "…", "added_at": "…" } ] }
+{
+  "days": 7,
+  "count": 3,
+  "jobs": [
+    { "url": "https://example.com/job/2", "company": "Kanban Toys",
+      "title": "Frontend Developer", "location": "Toronto, Canada",
+      "source": "feed-y", "description": "React and TypeScript dashboards.",
+      "first_seen": 1796201205718, "status": "fresh" },
+    { "url": "https://example.com/job/3", "company": "Cohere",
+      "title": "ML Engineer", "location": "Toronto, Canada",
+      "source": "board-x", "description": "Train embedding models, vector search, Python.",
+      "first_seen": 1796201205718, "status": "fresh" },
+    { "url": "https://example.com/job/1", "company": "Shopify",
+      "title": "Senior Backend Engineer (Golang)", "location": "Remote, Canada",
+      "source": "board-x", "description": "Build Go services for checkout. Postgres, gRPC, Kubernetes.",
+      "first_seen": 1796201205716, "status": "fresh" }
+  ]
+}
 ```
 
-Query params: `limit` (default 20), `days` (only jobs added in the last N days).
+Query params:
+
+- `days` — only jobs added in the last N days (default 7, configurable via
+  `FRESH_DAYS`). Must be a number between 1 and 365; anything else is a `400`.
+- `limit` — max jobs returned (default **100**, clamped to 1–200). Must be a
+  positive integer; anything else is a `400`.
+- `source` — optional exact-match source filter, e.g.
+  `curl "http://localhost:3000/pool/fresh?limit=2&days=7&source=board-x"`.
+
+**Ordering:** by default jobs come back newest-first (`last_seen` descending).
+If a profile is configured for the daemon, they are instead re-sorted by
+`fit_score` descending, and each job gains an optional `fit_score` field (a
+0–1 number; `null` when a job wasn't scored). If you depend on "newest first",
+check whether a profile is set.
 
 ### `GET /pool/search` — search jobs by meaning
 
@@ -105,14 +151,36 @@ curl "http://localhost:3000/pool/search?q=backend%20golang%20canada&limit=20&day
 ```
 
 ```json
-{ "mode": "semantic", "jobs": [ { "url": "…", "title": "Go Backend Dev", "company": "…",
-               "location": "Toronto, Canada", "score": 0.83 } ] }
+{
+  "q": "backend golang canada",
+  "mode": "keyword",
+  "days": 7,
+  "count": 3,
+  "jobs": [
+    { "url": "https://example.com/job/1", "company": "Shopify",
+      "title": "Senior Backend Engineer (Golang)", "location": "Remote, Canada",
+      "source": "board-x", "description": "Build Go services for checkout. Postgres, gRPC, Kubernetes.",
+      "first_seen": 1796201205716, "status": "fresh", "score": 1 },
+    { "url": "https://example.com/job/2", "company": "Kanban Toys",
+      "title": "Frontend Developer", "location": "Toronto, Canada",
+      "source": "feed-y", "description": "React and TypeScript dashboards.",
+      "first_seen": 1796201205718, "status": "fresh", "score": 0.3333 },
+    { "url": "https://example.com/job/3", "company": "Cohere",
+      "title": "ML Engineer", "location": "Toronto, Canada",
+      "source": "board-x", "description": "Train embedding models, vector search, Python.",
+      "first_seen": 1796201205718, "status": "fresh", "score": 0.3333 }
+  ]
+}
 ```
 
-Query params: `q` (required), `limit`, `days`. The response includes
+Query params: `q` (required), `limit` (default 20, clamped to 1–200; must be a
+positive integer — anything else is a `400`), `days` (default 7, 0–365; must
+be a number — anything else is a `400`). The response includes
 `mode: "semantic"` or `mode: "keyword"` so consumers can tell which search ran —
 `keyword` means embeddings were unavailable (usually a missing
-`FREEINFERENCE_API_KEY`, see the env table below).
+`FREEINFERENCE_API_KEY`, see the env table below). Each job also carries every
+stored field (`url`, `company`, `title`, `location`, `source`, `description`,
+`first_seen`, `status`) plus the relevance `score`.
 
 ### `POST /pool/mark` — record what you did with a job
 
@@ -129,6 +197,41 @@ curl -X POST http://localhost:3000/pool/mark ^
 
 Responses: `200` when updated, `404` when the URL is unknown, `400` when the
 status is not one of the three above.
+
+### `GET /dash/stats` — dashboard numbers, JSON
+
+Same pool counters as `/pool/stats` plus `applied` — the applied count lives
+here, not on `/pool/stats`.
+
+```
+curl http://localhost:3000/dash/stats
+```
+
+```json
+{
+  "total": 3,
+  "fresh_total": 3,
+  "fresh_week": 3,
+  "added_today": 3,
+  "seen_today": 3,
+  "expired_today": 0,
+  "by_source": [
+    { "source": "board-x", "n": 2 },
+    { "source": "feed-y", "n": 1 }
+  ],
+  "db": "/path/to/pool.db",
+  "applied": 0
+}
+```
+
+### `GET /healthz` — is it up?
+
+Returns `200 {"ok":true}` when the daemon is listening. Use it for
+healthchecks (compose does).
+
+```
+curl http://localhost:3000/healthz
+```
 
 ### `GET /dash` — the dashboard, no login, no build
 
