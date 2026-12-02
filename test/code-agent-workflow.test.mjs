@@ -19,27 +19,47 @@ const workflowPath = path.join(
 
 test('code-agent job guards on configured API key secrets', () => {
   const yaml = readFileSync(workflowPath, 'utf8');
-  // Find the `if:` line that belongs to the code-agent job (the first `if:`
-  // at job level, after the `jobs:` key).
+  // Issue #55 regression: the `secrets` context is NOT available in a
+  // job-level `if:` — putting it there makes GitHub reject the whole
+  // workflow at parse time (every run fails in 0s with a "workflow file
+  // issue"). The job-level `if` must therefore never reference `secrets`.
   const jobsIdx = yaml.indexOf('\njobs:');
   assert.ok(jobsIdx !== -1, 'workflow must define jobs');
   const jobsBody = yaml.slice(jobsIdx);
-  const ifMatch = jobsBody.match(/\n(\s+)if:\s*(.+)/);
-  assert.ok(ifMatch, 'code-agent job must have an `if:` guard');
-  const guard = ifMatch[2];
+  // Job-level `if` (2-space indent under the job) must not use `secrets`.
+  const jobIfMatch = jobsBody.match(/\n {4}if:\s*(.+)/);
+  assert.ok(jobIfMatch, 'code-agent job must have a job-level `if:` guard');
+  assert.doesNotMatch(
+    jobIfMatch[1],
+    /secrets\./,
+    'job-level if must not reference the secrets context (issue #55)'
+  );
+  // The API-key skip-guard lives at step level, reading job `env` vars that
+  // map the secrets (env is legal at both levels; secrets is only legal in
+  // the env mapping).
+  assert.match(
+    jobsBody,
+    /ANTHROPIC_API_KEY:\s*\$\{\{\s*secrets\.ANTHROPIC_API_KEY\s*\}\}/,
+    'job env must map ANTHROPIC_API_KEY from the secret'
+  );
+  assert.match(
+    jobsBody,
+    /OPENAI_API_KEY:\s*\$\{\{\s*secrets\.OPENAI_API_KEY\s*\}\}/,
+    'job env must map OPENAI_API_KEY from the secret'
+  );
+  const stepIfMatch = jobsBody.match(/\n {8}if:\s*(.+)/);
+  assert.ok(stepIfMatch, 'code-agent step must have an `if:` skip-guard');
+  const guard = stepIfMatch[1];
   assert.match(
     guard,
-    /secrets\.ANTHROPIC_API_KEY/,
-    'guard must reference secrets.ANTHROPIC_API_KEY'
+    /env\.ANTHROPIC_API_KEY\s*!=\s*''/,
+    'step guard must check ANTHROPIC_API_KEY is non-empty'
   );
   assert.match(
     guard,
-    /secrets\.OPENAI_API_KEY/,
-    'guard must reference secrets.OPENAI_API_KEY'
+    /env\.OPENAI_API_KEY\s*!=\s*''/,
+    'step guard must check OPENAI_API_KEY is non-empty'
   );
-  // Guard must be a skip-when-absent condition, not a run-when-present one:
-  // both secret references should sit under `!= ''` checks.
-  assert.match(guard, /!=\s*''/, 'guard must check secrets are non-empty');
 });
 
 // Regression test for issue #43: `uses: potproject/code-agent@main` pins the
