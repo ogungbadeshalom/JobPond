@@ -17,29 +17,45 @@ const workflowPath = path.join(
   'code-agent.yml'
 );
 
-test('code-agent job guards on configured API key secrets', () => {
-  const yaml = readFileSync(workflowPath, 'utf8');
-  // Find the `if:` line that belongs to the code-agent job (the first `if:`
-  // at job level, after the `jobs:` key).
+// Regression test for issue #55: the `secrets` context is NOT available in a
+// job-level `if` — including it there makes GitHub reject the whole workflow
+// at parse time, failing every run in 0s with a "workflow file issue". So the
+// API-key skip-when-absent guard must live on the *step* (via `env.*`, which
+// the job-level `env:` block populates from secrets), while the job-level
+// `if:` only carries the Bot check.
+test('code-agent skips itself unless an API key secret is configured (step-level guard)', () => {
+  const yaml = readFileSync(workflowPath, 'utf8').replace(/\r\n/g, '\n');
   const jobsIdx = yaml.indexOf('\njobs:');
   assert.ok(jobsIdx !== -1, 'workflow must define jobs');
   const jobsBody = yaml.slice(jobsIdx);
-  const ifMatch = jobsBody.match(/\n(\s+)if:\s*(.+)/);
-  assert.ok(ifMatch, 'code-agent job must have an `if:` guard');
-  const guard = ifMatch[2];
+
+  // Job-level guard must NOT reference the secrets context (issue #55).
+  const jobIf = jobsBody.match(/\n    if:\s*(.+)/);
+  assert.ok(jobIf, 'code-agent job must have a job-level `if:` guard');
+  assert.doesNotMatch(
+    jobIf[1],
+    /secrets\./,
+    'job-level `if` must not use the secrets context (breaks workflow parsing, issue #55)'
+  );
+
+  // The step-level guard must check the API keys, populated from the job env.
+  const stepIf = jobsBody.match(/\n        if:\s*(.+)/);
+  assert.ok(stepIf, 'code-agent step must have an `if:` guard');
   assert.match(
-    guard,
-    /secrets\.ANTHROPIC_API_KEY/,
-    'guard must reference secrets.ANTHROPIC_API_KEY'
+    stepIf[1],
+    /env\.ANTHROPIC_API_KEY\s*!=\s*''/,
+    'step guard must skip when ANTHROPIC_API_KEY is empty'
   );
   assert.match(
-    guard,
-    /secrets\.OPENAI_API_KEY/,
-    'guard must reference secrets.OPENAI_API_KEY'
+    stepIf[1],
+    /env\.OPENAI_API_KEY\s*!=\s*''/,
+    'step guard must skip when OPENAI_API_KEY is empty'
   );
-  // Guard must be a skip-when-absent condition, not a run-when-present one:
-  // both secret references should sit under `!= ''` checks.
-  assert.match(guard, /!=\s*''/, 'guard must check secrets are non-empty');
+  // The keys must be wired from secrets into the job-level env block.
+  const envBlock = jobsBody.match(/\n    env:\s*\n((?:      \S.*\n)+)/);
+  assert.ok(envBlock, 'code-agent job must define an env block');
+  assert.match(envBlock[1], /ANTHROPIC_API_KEY:\s*\$\{\{ secrets\.ANTHROPIC_API_KEY \}\}/, 'env must map ANTHROPIC_API_KEY from secrets');
+  assert.match(envBlock[1], /OPENAI_API_KEY:\s*\$\{\{ secrets\.OPENAI_API_KEY \}\}/, 'env must map OPENAI_API_KEY from secrets');
 });
 
 // Regression test for issue #43: `uses: potproject/code-agent@main` pins the
