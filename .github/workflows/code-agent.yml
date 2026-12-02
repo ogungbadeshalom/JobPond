@@ -30,9 +30,14 @@ concurrency:
 jobs:
   code-agent:
     runs-on: ubuntu-latest
-    # Skip (instead of failing with "API Key is required") until the owner
-    # adds at least one of the API-key secrets. Keeps required checks green.
-    if: ${{ github.event.sender.type != 'Bot' && (secrets.ANTHROPIC_API_KEY != '' || secrets.OPENAI_API_KEY != '') }}
+    # Bot check here (job level). The API-key check lives on the step below:
+    # the `secrets` context is NOT available in a job-level `if` — including
+    # it there makes GitHub reject the whole workflow at parse time, failing
+    # every run in 0s with a "workflow file issue" (issue #55).
+    if: ${{ github.event.sender.type != 'Bot' }}
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
     timeout-minutes: 30
     steps:
       # Pinned to a full commit SHA (upstream main as of 2025-04-30, the
@@ -40,7 +45,10 @@ jobs:
       # run arbitrary action code in this repo's CI with our workflow token.
       # To bump: `git ls-remote https://github.com/potproject/code-agent main`
       # and update the SHA below.
+      # Skip (instead of failing with "API Key is required") until the owner
+      # adds at least one of the API-key secrets. Keeps required checks green.
       - uses: potproject/code-agent@8b17068f090ddc32ccb05956e08f9ca9f740fdab
+        if: ${{ env.ANTHROPIC_API_KEY != '' || env.OPENAI_API_KEY != '' }}
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
