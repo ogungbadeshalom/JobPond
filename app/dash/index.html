@@ -35,6 +35,20 @@
   .job .meta { color: var(--muted); font-size: .8rem; margin-top: 2px; }
   .job .desc { color: var(--text); font-size: .85rem; margin-top: 6px; max-height: 3.2em; overflow: hidden; }
   .score { color: var(--accent); font-size: .8rem; }
+  .job .actions { display: flex; gap: 8px; margin-top: 8px; align-items: center; }
+  .job .mark-btn {
+    background: var(--panel); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 5px 12px; font-weight: 600; font-size: .8rem;
+  }
+  .job .mark-btn:hover { border-color: var(--accent); background: var(--accent-dim); color: #04120c; }
+  .job .mark-note { color: var(--muted); font-size: .78rem; }
+  .mark-note.err { color: #f87171; }
+  .tokenrow { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+  .tokenrow input {
+    flex: 1; max-width: 340px; background: var(--panel); color: var(--text);
+    border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: .85rem;
+  }
+  .tokenrow label { color: var(--muted); font-size: .78rem; }
   form { display: flex; gap: 8px; margin-bottom: 4px; }
   input[type=search] {
     flex: 1; background: var(--panel); color: var(--text); border: 1px solid var(--border);
@@ -64,6 +78,10 @@
 
   <section>
     <h2>Search the pool</h2>
+    <div class="tokenrow">
+      <label for="mark-token">Mark token (only if POOL_MARK_TOKEN is set):</label>
+      <input type="password" id="mark-token" placeholder="bearer token, kept in this browser" autocomplete="off">
+    </div>
     <form id="search-form">
       <input type="search" id="q" placeholder="e.g. backend golang canada" autocomplete="off">
       <button type="submit">Search</button>
@@ -105,9 +123,71 @@ function sourceBars(s) {
 
 function jobCard(j) {
   const score = j.score != null ? ` <span class="score">· score ${Number(j.score).toFixed(3)}</span>` : '';
-  return `<div class="job"><a href="${esc(j.url)}" target="_blank" rel="noopener">${esc(j.title || '(untitled)')}</a>${score}
+  return `<div class="job" data-job-url="${esc(j.url)}"><a href="${esc(j.url)}" target="_blank" rel="noopener">${esc(j.title || '(untitled)')}</a>${score}
     <div class="meta">${esc(j.company)}${j.location ? ' · ' + esc(j.location) : ''} · ${esc(j.source)} · added ${fmt(j.first_seen)}</div>
-    <div class="desc">${esc((j.description || '').slice(0, 260))}</div></div>`;
+    <div class="desc">${esc((j.description || '').slice(0, 260))}</div>
+    <div class="actions">
+      <button type="button" class="mark-btn" data-mark="applied" data-url="${esc(j.url)}">Applied</button>
+      <button type="button" class="mark-btn" data-mark="skipped" data-url="${esc(j.url)}">Skipped</button>
+      <span class="mark-note"></span>
+    </div></div>`;
+}
+
+// Issue #47: write-back from the dashboard. POST /pool/mark {url, status} is
+// same-origin (no CORS needed); an optional bearer token (POOL_MARK_TOKEN on
+// the daemon) is sent from the token input, remembered in localStorage.
+function markToken() { return localStorage.getItem('jobpond_mark_token') || ''; }
+
+async function markJob(url, status, noteEl) {
+  const headers = { 'content-type': 'application/json' };
+  const tok = markToken();
+  if (tok) headers.Authorization = `Bearer ${tok}`;
+  try {
+    const r = await fetch('/pool/mark', { method: 'POST', headers, body: JSON.stringify({ url, status }) });
+    const body = await r.json().catch(() => ({}));
+    if (r.ok) {
+      noteEl.textContent = status === 'applied' ? '✓ applied' : '✓ skipped';
+      noteEl.className = 'mark-note';
+      const card = noteEl.closest('.job');
+      if (card) card.style.opacity = '0.55';
+      refreshStats();
+      return true;
+    }
+    if (r.status === 401) {
+      noteEl.textContent = '401 — set the mark token above (POOL_MARK_TOKEN is required server-side)';
+      noteEl.className = 'mark-note err';
+    } else if (r.status === 404) {
+      noteEl.textContent = '404 — this job is no longer in the pool';
+      noteEl.className = 'mark-note err';
+    } else {
+      noteEl.textContent = `${r.status} — ${body.error || 'mark failed'}`;
+      noteEl.className = 'mark-note err';
+    }
+  } catch (e) {
+    noteEl.textContent = `network error — ${e.message}`;
+    noteEl.className = 'mark-note err';
+  }
+  return false;
+}
+
+document.addEventListener('click', async (ev) => {
+  const btn = ev.target.closest('button.mark-btn');
+  if (!btn) return;
+  btn.disabled = true;
+  const note = btn.parentElement.querySelector('.mark-note');
+  try { await markJob(btn.dataset.url, btn.dataset.mark, note); }
+  finally { btn.disabled = false; }
+});
+
+const tokenInput = document.getElementById('mark-token');
+tokenInput.value = markToken();
+tokenInput.addEventListener('input', () => localStorage.setItem('jobpond_mark_token', tokenInput.value.trim()));
+
+async function refreshStats() {
+  try {
+    const s = await j('/dash/stats');
+    tiles(s);
+  } catch { /* stats refresh is best-effort; a failed tile refresh never blocks a mark */ }
 }
 
 async function loadFresh() {
