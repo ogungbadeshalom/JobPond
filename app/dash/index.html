@@ -61,6 +61,13 @@
   }
   button:hover { background: var(--accent); }
   .empty { color: var(--muted); font-style: italic; padding: 8px 0; }
+  .mode-badge {
+    display: inline-block; border-radius: 999px; padding: 3px 12px;
+    font-size: .75rem; font-weight: 700; letter-spacing: .03em; margin: 2px 0 8px;
+  }
+  .mode-badge.semantic { background: var(--accent-dim); color: #04120c; }
+  .mode-badge.keyword { background: transparent; border: 1px solid #f59e0b; color: #f59e0b; }
+  .mode-hint { color: var(--muted); font-size: .75rem; margin: 0 0 8px; }
   footer { color: var(--muted); font-size: .75rem; text-align: center; margin: 24px 0 8px; }
 </style>
 </head>
@@ -207,8 +214,15 @@ document.getElementById('search-form').addEventListener('submit', async (ev) => 
   try {
     const d = await j(`/pool/search?q=${encodeURIComponent(q)}&limit=20`);
     const jobs = d.jobs || d.results || [];
-    el.innerHTML = jobs.length ? jobs.map(jobCard).join('') : '<div class="empty">No results.</div>';
-  } catch (e) { el.innerHTML = `<div class="empty">Search failed: ${esc(e.message)} (is /pool/search deployed? Issue A)</div>`; }
+    // Issue #49: surface which search mode the pool actually used.
+    // 'semantic' = embeddings matched the query; anything else (missing field
+    // included) means the keyword fallback ran, so flag it as degraded.
+    const badge = d.mode === 'semantic'
+      ? '<div class="mode-badge semantic">semantic search</div>'
+      : '<div class="mode-badge keyword">keyword search (fallback)</div>' +
+        '<div class="mode-hint">Semantic ranking is unavailable — embeddings provider not configured (e.g. FREEINFERENCE_API_KEY unset). Results are keyword matches only.</div>';
+    el.innerHTML = badge + (jobs.length ? jobs.map(jobCard).join('') : '<div class="empty">No results.</div>');
+  } catch (e) { el.innerHTML = `<div class="empty">Search failed: ${esc(e.message)}. If this persists, the pool API may be down.</div>`; }
 });
 
 (async () => {

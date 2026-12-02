@@ -19,27 +19,22 @@ const workflowPath = path.join(
 
 test('code-agent job guards on configured API key secrets', () => {
   const yaml = readFileSync(workflowPath, 'utf8');
-  // Find the `if:` line that belongs to the code-agent job (the first `if:`
-  // at job level, after the `jobs:` key).
+  // Issue #55: `secrets` context is NOT available in a job-level `if`, so the
+  // job-level guard is only a bot check; the API-key check lives on the step
+  // (via job `env:` mappings of the secrets), skipped when both are empty.
   const jobsIdx = yaml.indexOf('\njobs:');
   assert.ok(jobsIdx !== -1, 'workflow must define jobs');
   const jobsBody = yaml.slice(jobsIdx);
   const ifMatch = jobsBody.match(/\n(\s+)if:\s*(.+)/);
   assert.ok(ifMatch, 'code-agent job must have an `if:` guard');
   const guard = ifMatch[2];
-  assert.match(
-    guard,
-    /secrets\.ANTHROPIC_API_KEY/,
-    'guard must reference secrets.ANTHROPIC_API_KEY'
-  );
-  assert.match(
-    guard,
-    /secrets\.OPENAI_API_KEY/,
-    'guard must reference secrets.OPENAI_API_KEY'
-  );
-  // Guard must be a skip-when-absent condition, not a run-when-present one:
-  // both secret references should sit under `!= ''` checks.
-  assert.match(guard, /!=\s*''/, 'guard must check secrets are non-empty');
+  assert.match(guard, /sender\.type != 'Bot'/, 'job-level guard must skip bot events');
+  // Secrets must map into job env (usable in a step-level `if`).
+  assert.match(jobsBody, /ANTHROPIC_API_KEY:\s*\$\{\{ secrets\.ANTHROPIC_API_KEY \}\}/);
+  assert.match(jobsBody, /OPENAI_API_KEY:\s*\$\{\{ secrets\.OPENAI_API_KEY \}\}/);
+  // Step-level guard must be a skip-when-absent condition on those env vars.
+  const stepGuard = jobsBody.match(/if:\s*\$\{\{\s*env\.ANTHROPIC_API_KEY != '' \|\| env\.OPENAI_API_KEY != '' \s*\}\}/);
+  assert.ok(stepGuard, 'code-agent step must skip when neither API key is configured');
 });
 
 // Regression test for issue #43: `uses: potproject/code-agent@main` pins the
