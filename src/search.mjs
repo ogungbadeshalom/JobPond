@@ -178,8 +178,16 @@ export async function searchPool({ q, days = 7, limit = 20, source = null } = {}
 export function handleSearchRoute(url) {
   if (url.pathname !== '/pool/search') return null;
   const params = url.searchParams;
-  const limit = Math.max(1, Math.min(200, Number(params.get('limit') || 20)));
-  const days = Math.max(0, Number(params.get('days') || 7));
+  // Issue #48: non-numeric days/limit used to become NaN — days=NaN made the
+  // cutoff NaN so every job compared false (200 with 0 results), and limit=NaN
+  // reached node:sqlite as a datatype mismatch (500). 400 instead, like /pool/fresh.
+  const daysParam = params.get('days') || 7;
+  const days = Number(daysParam);
+  if (!Number.isFinite(days) || days < 0 || days > 365) return { code: 400, body: { error: `bad request: days must be a number between 0 and 365 (got "${params.get('days')}")` } };
+  const limitParam = params.get('limit') || 20;
+  const limitN = Number(limitParam);
+  if (!Number.isInteger(limitN) || limitN < 1) return { code: 400, body: { error: `bad request: limit must be a positive integer (got "${params.get('limit')}")` } };
+  const limit = Math.min(200, limitN);
   const q = params.get('q') || '';
   const source = params.get('source');
   return searchPool({ q, days, limit, source }).then((result) => ({ code: 200, body: result }));
