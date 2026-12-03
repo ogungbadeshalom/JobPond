@@ -112,6 +112,24 @@ export async function flushEmbedQueue() {
   return { embedded };
 }
 
+/**
+ * Build the token-match WHERE fragment for keywordSearch (issue #62).
+ * Projection-first: all title/company/location LIKEs OR all description LIKEs,
+ * so SQLite's per-row short-circuit skips description TEXT scans for rows that
+ * already match the cheap projection. Matched row set is identical to the old
+ * per-token grouping (same OR of the same terms).
+ * Returns { clause: ' AND (...)', args: [...] } — clause is '' when no tokens.
+ */
+export function keywordTokenClause(tokens) {
+  if (!tokens.length) return { clause: '', args: [] };
+  const projection = tokens.map((t) => `(title LIKE ? OR company LIKE ? OR location LIKE ?)`).join(' OR ');
+  const desc = tokens.map(() => `(description LIKE ?)`).join(' OR ');
+  const args = [];
+  for (const t of tokens) for (let i = 0; i < 3; i++) args.push(`%${t}%`);
+  for (const t of tokens) args.push(`%${t}%`);
+  return { clause: ` AND ((${projection}) OR (${desc}))`, args };
+}
+
 /** Keyword LIKE search — the guaranteed fallback. Same shape as semantic results. */
 export function keywordSearch({ q, days = 7, limit = 20, source = null }) {
   const db = poolDb();
@@ -121,10 +139,9 @@ export function keywordSearch({ q, days = 7, limit = 20, source = null }) {
              WHERE status = 'fresh' AND first_seen >= ?`;
   const args = [cutoff];
   if (source) { sql += ' AND source = ?'; args.push(source); }
-  if (tokens.length) {
-    sql += ` AND (${tokens.map(() => `(title LIKE ? OR company LIKE ? OR description LIKE ? OR location LIKE ?)`).join(' OR ')})`;
-    for (const t of tokens) for (let i = 0; i < 4; i++) args.push(`%${t}%`);
-  }
+  const { clause, args: tokenArgs } = keywordTokenClause(tokens);
+  sql += clause;
+  args.push(...tokenArgs);
   sql += ' ORDER BY last_seen DESC LIMIT ?';
   args.push(limit);
   const rows = db.prepare(sql).all(...args);
