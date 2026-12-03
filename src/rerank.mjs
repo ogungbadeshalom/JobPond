@@ -69,7 +69,10 @@ export async function rankJobs({ profile, jobs, jobMap }) {
 
   let ranked = local;
   let remoteUsed = false;
-  if (profile && kws.size > 1) {
+  // Issue #61: build the remote payload only when RERANK_URL is actually set —
+  // with remote ranking off this payload (profile + every full description,
+  // JSON-stringified) was pure wasted work on every /pool/fresh.
+  if (process.env.RERANK_URL && profile && kws.size > 1) {
     const payload = {
       profile,
       jobs: jobs.map((j) => ({
@@ -90,10 +93,15 @@ export async function rankJobs({ profile, jobs, jobMap }) {
   }
 
   ranked.sort((a, b) => (b.score ?? -Infinity) - (a.score ?? -Infinity));
-  const label = remoteUsed ? 'remote' : 'local';
-  console.log(`[rerank] scored ${ranked.length} jobs (${label}), ` +
-    `${ranked.filter((r) => r.score >= LOCAL_THRESHOLD).length} profile-relevant >= ${LOCAL_THRESHOLD}`);
-  return { ok: true, ranked, remoteUsed, localThreshold: LOCAL_THRESHOLD };
+  // Issue #61: no per-request console.log here — the daemon pass owns logging.
+  return {
+    ok: true,
+    ranked,
+    remoteUsed,
+    localThreshold: LOCAL_THRESHOLD,
+    label: remoteUsed ? 'remote' : 'local',
+    relevant: ranked.filter((r) => r.score >= LOCAL_THRESHOLD).length,
+  };
 }
 
 export { LOCAL_THRESHOLD };
