@@ -141,28 +141,31 @@ export function keywordSearch({ q, days = 7, limit = 20, source = null }) {
 export async function searchPool({ q, days = 7, limit = 20, source = null } = {}) {
   try {
     if (q && String(q).trim() && hasEmbedKey() && vecReady()) {
-      // Issue #61: search answers from existing embeddings — the embed queue
-      // drains on its FLUSH_MS timer, never on the request path.
+      await flushEmbedQueue();
       const db = poolDb();
       const [qv] = await embedTexts([String(q).slice(0, 2000)]);
       const cutoff = Date.now() - days * 86400_000;
-      // Issue #61: KNN first, then fetch only the hit rows. Never materialize
-      // the whole fresh window (all descriptions) per query.
-      const knn = db.prepare(
-        `SELECT rowid, distance FROM job_vecs WHERE embedding MATCH ? ORDER BY distance LIMIT ?`
-      ).all(Buffer.from(qv.buffer, qv.byteOffset, qv.byteLength), Math.max(limit * 5, 200));
-      const jobs = [];
-      for (const hit of knn) {
-        const r = db.prepare(
-          `SELECT rowid AS rid, url, company, title, location, source, description, first_seen, status
-           FROM candidates WHERE rowid = ? AND status = 'fresh' AND first_seen >= ?${source ? ' AND source = ?' : ''}`
-        ).get(...(source ? [hit.rowid, cutoff, source] : [hit.rowid, cutoff]));
-        if (!r) continue;
-        const { rid, ...job } = r;
-        jobs.push({ ...job, score: Number(Math.max(0, 1 - hit.distance / 2).toFixed(4)) });
-        if (jobs.length >= limit) break;
+      const fresh = db.prepare(
+        `SELECT rowid AS rid, url, company, title, location, source, description, first_seen, status
+         FROM candidates WHERE status = 'fresh' AND first_seen >= ?${source ? ' AND source = ?' : ''}`
+      ).all(...(source ? [cutoff, source] : [cutoff]));
+      if (fresh.length) {
+        const rids = new Set(fresh.map((r) => r.rid));
+        const knn = db.prepare(
+          `SELECT rowid, distance FROM job_vecs WHERE embedding MATCH ? ORDER BY distance LIMIT ?`
+        ).all(Buffer.from(qv.buffer, qv.byteOffset, qv.byteLength), Math.min(fresh.length, Math.max(limit * 5, 200)));
+        const byRid = new Map(fresh.map((r) => [r.rid, r]));
+        const jobs = [];
+        for (const hit of knn) {
+          if (!rids.has(hit.rowid)) continue;
+          const r = byRid.get(hit.rowid);
+          if (!r) continue;
+          const { rid, ...job } = r;
+          jobs.push({ ...job, score: Number(Math.max(0, 1 - hit.distance / 2).toFixed(4)) });
+          if (jobs.length >= limit) break;
+        }
+        if (jobs.length) return { q, mode: 'semantic', days, count: jobs.length, jobs };
       }
-      if (jobs.length) return { q, mode: 'semantic', days, count: jobs.length, jobs };
     }
   } catch (e) {
     log(`semantic search failed — keyword fallback (${e.message})`);
