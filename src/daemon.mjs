@@ -26,9 +26,6 @@ import { handleSearchRoute } from './search.mjs'; // Issue A: /pool/search (appe
 const PORT = Number(process.env.POOL_PORT || process.env.PORT || 3115);
 const HOURS = Number(process.env.RIVER_HOURS || 1);
 const FLOOR = Number(process.env.RIVER_FLOOR || 500);
-// Days until an unseen job expires. 0 or negative disables expiry entirely
-// (jobs stay fresh until marked via /pool/mark). See README env table (issue #72).
-const EXPIRY_DAYS = Number(process.env.RIVER_EXPIRY_DAYS ?? 14);
 const BASE_TERM = process.env.RIVER_TERM || 'software engineer';
 const PROFILE_PATH = process.env.RIVER_PROFILE || (existsSync('profile.json') ? 'profile.json' : null);
 // Optional bearer auth for the write-back route (issue #29). Unset => no auth, zero-config intact.
@@ -105,7 +102,7 @@ export async function fullPass() {
   try { termRes = await termPass(); } catch (e) { console.error('[pool] term pass failed:', e.message); }
   try { feedRes = await feedPass(); } catch (e) { console.error('[pool] feed pass failed:', e.message); }
   let expired = 0;
-  try { expired = expireOld({ days: EXPIRY_DAYS }); } catch (e) { console.error('[pool] expire failed:', e.message); }
+  try { expired = expireOld(); } catch (e) { console.error('[pool] expire failed:', e.message); }
   const s = stats();
   stamp('pass done', { raw_boards: boardRes.raw, raw_terms: termRes.raw, raw_feeds: feedRes.raw, expired, ms: Date.now() - t0, fresh: s.fresh_total, fresh_week: s.fresh_week, added_today: s.added_today });
   return s;
