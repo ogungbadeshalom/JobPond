@@ -19,6 +19,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { runRiver, DEFAULT_SOURCES } from './pipeline.mjs';
 import { fetchAllBoards } from './boards.mjs';
 import { fetchAllFeeds } from './feeds.mjs';
+import { fetchTerm } from './sources/linkedin.mjs'; // LinkedIn guest search (paced, bounded)
 import { expandTerms } from './expand.mjs';
 import { upsertMany, expireOld, stats, freshJobs, poolDb } from './store.mjs';
 import { rankJobs, LOCAL_THRESHOLD } from './rerank.mjs';
@@ -98,19 +99,50 @@ async function feedPass() {
   return { raw: jobs.length, yields, errors };
 }
 
-/** Full pass (boards + terms + feeds + expire) — what the hourly tick runs. */
+/**
+ * LinkedIn pass: guest search API over a bounded term subset. Deliberately
+ * separate from the DEFAULT_SOURCES term loop — LinkedIn 429s hard and shares
+ * the DC IP with the JobBidder refill pipeline, so this pass is paced
+ * (3.5s/page) and term-capped (RIVER_LINKEDIN_TERMS). Disable with
+ * RIVER_LINKEDIN=0. Never run this hot in parallel with itself.
+ */
+async function linkedinPass() {
+  if (process.env.RIVER_LINKEDIN === '0') return { raw: 0, termLimit: 0, errors: [] };
+  const termLimit = Number(process.env.RIVER_LINKEDIN_TERMS || 8);
+  const terms = expandTerms(BASE_TERM, termLimit);
+  const jobs = [];
+  const errors = [];
+  for (const term of terms) {
+    try {
+      const got = await fetchTerm(term);
+      jobs.push(...got);
+      // politeness gap BETWEEN terms as well as between pages
+      await new Promise((r) => setTimeout(r, 2000 + Math.random() * 1000));
+    } catch (e) {
+      errors.push(`${term} -> ${String(e?.message || e).slice(0, 80)}`);
+    }
+  }
+  const counts = upsertMany(jobs);
+  stamp('linkedin', { terms: terms.length, raw: jobs.length, ...counts });
+  if (errors.length) console.error('[pool] linkedin errors (partial):\n  ' + errors.slice(0, 8).join('\n  '));
+  return { raw: jobs.length, termLimit, errors };
+}
+
+/** Full pass (boards + terms + feeds + linkedin + expire) — what the hourly tick runs. */
 export async function fullPass() {
   const t0 = Date.now();
   let boardRes = { raw: 0, errors: [] };
   let termRes = { raw: 0 };
   let feedRes = { raw: 0, errors: [] };
+  let linkedinRes = { raw: 0, errors: [] };
   try { boardRes = await boardPass(); } catch (e) { console.error('[pool] board pass failed:', e.message); }
   try { termRes = await termPass(); } catch (e) { console.error('[pool] term pass failed:', e.message); }
   try { feedRes = await feedPass(); } catch (e) { console.error('[pool] feed pass failed:', e.message); }
+  try { linkedinRes = await linkedinPass(); } catch (e) { console.error('[pool] linkedin pass failed:', e.message); }
   let expired = 0;
   try { expired = expireOld({ days: EXPIRY_DAYS }); } catch (e) { console.error('[pool] expire failed:', e.message); }
   const s = stats();
-  stamp('pass done', { raw_boards: boardRes.raw, raw_terms: termRes.raw, raw_feeds: feedRes.raw, expired, ms: Date.now() - t0, fresh: s.fresh_total, fresh_week: s.fresh_week, added_today: s.added_today });
+  stamp('pass done', { raw_boards: boardRes.raw, raw_terms: termRes.raw, raw_feeds: feedRes.raw, raw_linkedin: linkedinRes.raw, expired, ms: Date.now() - t0, fresh: s.fresh_total, fresh_week: s.fresh_week, added_today: s.added_today });
   return s;
 }
 

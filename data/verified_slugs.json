@@ -46,7 +46,22 @@
   "pagerduty",
   "deliveroo",
   "affinidi",
-  "block"
+  "block",
+  "squarespace",
+  "discord",
+  "neo4j",
+  "gradle",
+  "jetbrains",
+  "netlify",
+  "fastly",
+  "roblox",
+  "twitch",
+  "asana",
+  "chime",
+  "affirm",
+  "vonage",
+  "gemini",
+  "anthropic"
  ],
  "ashby": [
   "deepgram",
@@ -61,7 +76,15 @@
   "notion",
   "runway",
   "speakeasy",
-  "supabase"
+  "supabase",
+  "webflow",
+  "zapier",
+  "snowflake",
+  "redis",
+  "miro",
+  "plaid",
+  "elevenlabs",
+  "perplexity"
  ],
  "lever": [
   "spotify",
@@ -70,5 +93,10 @@
   "metabase"
  ],
  "workable": [],
- "smartrecruiters": []
+ "smartrecruiters": [
+  "redbull",
+  "canva",
+  "wayfair",
+  "glean"
+ ]
 }
