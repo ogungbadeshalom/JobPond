@@ -11,6 +11,8 @@
 //   RIVER_PROFILE    path to profile.json for fit scoring (default ./profile.json)
 //   RERANK_URL       optional remote reranker (local scoring otherwise)
 //   POOL_MARK_TOKEN  optional. When set, POST /pool/mark requires `Authorization: Bearer <token>` (issue #29)
+//   RIVER_BACKFILL   =1: run passes back-to-back (cooldown between) until RIVER_FLOOR, then hourly cadence (issue #73)
+//   RIVER_BACKFILL_COOLDOWN_MS  pause between backfill passes (default 30000)
 import { createServer } from 'node:http';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { readFileSync, existsSync } from 'node:fs';
@@ -21,6 +23,7 @@ import { expandTerms } from './expand.mjs';
 import { upsertMany, expireOld, stats, freshJobs, poolDb } from './store.mjs';
 import { rankJobs, LOCAL_THRESHOLD } from './rerank.mjs';
 import { markJob, readBody, dashStats, dashHtml } from './mark.mjs'; // Issue B: write-back + dashboard
+import { runBackfillLoop } from './backfill.mjs'; // Issue #73: backfill mode (append-only)
 import { handleSearchRoute } from './search.mjs'; // Issue A: /pool/search (append-only)
 
 const PORT = Number(process.env.POOL_PORT || process.env.PORT || 3115);
@@ -181,9 +184,22 @@ server.listen(PORT, () => console.log(`[pool] /pool/stats + /pool/fresh on :${PO
 poolDb(); // ensure schema before first tick
 
 const runTick = async () => { try { await refillToFloor(); } catch (e) { console.error('[pool] tick error:', e.message); } };
-await runTick(); // first pass immediately
+// Issue #73: RIVER_BACKFILL=1 replaces the first refill tick with a backfill loop
+// (passes back-to-back with a short cooldown) until fresh >= RIVER_FLOOR; the
+// hourly setInterval below then keeps the pool topped as usual. Interruptible:
+// SIGINT/SIGTERM handlers below exit between passes, and every pass is
+// transactional per insert batch, so the pool stays consistent.
+if (process.env.RIVER_BACKFILL === '1') {
+  const cooldownMs = Number(process.env.RIVER_BACKFILL_COOLDOWN_MS || 30_000);
+  const runBackfill = async () => {
+    try { await runBackfillLoop({ pass: fullPass, stats, floor: FLOOR, cooldownMs }); }
+    catch (e) { console.error('[pool] backfill error:', e.message); }
+  };
+  await runBackfill(); // backfill first (immediately), then fall through to the hourly loop
+}
+else await runTick(); // first pass immediately (default cadence, unchanged)
 setInterval(runTick, HOURS * 3600_000);
-console.log(`[daemon] hourly loop armed (next pass in ${HOURS}h)`);
+console.log(`[daemon] hourly loop armed (next pass in ${HOURS}h${process.env.RIVER_BACKFILL === '1' ? ', backfill mode' : ''})`);
 
 process.on('SIGINT', () => { console.log('\n[daemon] bye'); server.close(); process.exit(0); });
 process.on('SIGTERM', () => { console.log('\n[daemon] term'); server.close(); process.exit(0); });
