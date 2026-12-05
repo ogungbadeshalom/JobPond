@@ -259,6 +259,7 @@ You normally don't need to set any of these — the defaults just work.
 | `FREEINFERENCE_URL` | `https://freeinference.org/v1/embeddings` | Embeddings endpoint (OpenAI-compatible). Only change for self-hosted/proxied endpoints. |
 | `FREEINFERENCE_MODEL` | `bge-m3` | Embedding model name. |
 | `POOL_MARK_TOKEN` | _(unset)_ | Optional. When set, `POST /pool/mark` requires `Authorization: Bearer <token>` (e.g. `curl -X POST .../pool/mark -H "Authorization: Bearer s3cret" ...`); missing or wrong tokens get `401 {"error":"unauthorized"}`. When unset the endpoint is open, exactly as before — zero-config stays intact. Use it whenever the daemon is reachable from more than localhost. GET routes (`/pool/stats`, `/pool/fresh`, `/dash`) are unaffected. The dashboard's mark buttons pick this up too: paste the token into the "Mark token" box on `/dash` and it is sent automatically. |
+| `RIVER_EXPIRY_DAYS` | `14` | Days a job can go unseen before it expires (leaves the fresh pool). Set `RIVER_EXPIRY_DAYS=0` (or any negative value) to **disable expiry entirely** — jobs stay fresh until you mark them `expired` via `POST /pool/mark`. Useful at large-pool scale, where a 14-day window churns thousands of jobs per day. |
 
 ---
 
