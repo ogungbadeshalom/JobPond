@@ -87,10 +87,8 @@ export function upsertMany(jobs) {
   return counts;
 }
 
-/** Mark candidates unseen for EXPIRY_DAYS (default 14) as expired. Returns count.
-  * days <= 0 disables expiry entirely (jobs stay fresh until marked via /pool/mark). */
+/** Mark candidates unseen for EXPIRY_DAYS (default 14) as expired. Returns count. */
 export function expireOld({ days = 14 } = {}) {
-  if (!(days > 0)) return 0;
   const db = poolDb();
   const now = Date.now();
   const cutoff = now - days * 86400_000;
