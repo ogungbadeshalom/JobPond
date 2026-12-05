@@ -26,6 +26,9 @@ services:
       - RIVER_FLOOR=${RIVER_FLOOR:-}
       - RIVER_BACKFILL=${RIVER_BACKFILL:-}
       - RIVER_BACKFILL_COOLDOWN_MS=${RIVER_BACKFILL_COOLDOWN_MS:-}
+      # Optional: days until an unseen job expires (default 14). Set to 0 to
+      # disable expiry entirely (jobs stay fresh until marked via /pool/mark).
+      - RIVER_EXPIRY_DAYS=${RIVER_EXPIRY_DAYS:-}
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
