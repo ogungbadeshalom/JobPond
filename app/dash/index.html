@@ -235,7 +235,7 @@ document.getElementById('search-form').addEventListener('submit', async (ev) => 
     const d = await j(`/pool/search?q=${encodeURIComponent(q)}&limit=20`);
     const jobs = d.jobs || d.results || [];
     el.innerHTML = modeBadge(d.mode) + (jobs.length ? jobs.map(jobCard).join('') : '<div class="empty">No results.</div>');
-  } catch (e) { el.innerHTML = `<div class="empty">Search failed: ${esc(e.message)} — is the daemon running? (start it with: docker compose up -d, then retry)</div>`; }
+  } catch (e) { el.innerHTML = `<div class="empty">Search failed: ${esc(e.message)}. The pool API may be down — is the daemon running? (start it with: docker compose up -d), then retry.</div>`; }
 });
 
 (async () => {
