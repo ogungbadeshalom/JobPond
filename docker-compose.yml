@@ -19,13 +19,6 @@ services:
       # Optional: when set, POST /pool/mark requires `Authorization: Bearer <token>`.
       # Unset = no auth (zero-config default). See README env table (issue #29).
       - POOL_MARK_TOKEN=${POOL_MARK_TOKEN:-}
-      # Optional backfill mode (issue #73): RIVER_BACKFILL=1 runs river passes
-      # back-to-back (RIVER_BACKFILL_COOLDOWN_MS apart, default 30s) until the
-      # fresh pool reaches RIVER_FLOOR, then normal hourly cadence resumes.
-      # Cold-start example: RIVER_FLOOR=100000 RIVER_BACKFILL=1 docker compose up -d
-      - RIVER_FLOOR=${RIVER_FLOOR:-}
-      - RIVER_BACKFILL=${RIVER_BACKFILL:-}
-      - RIVER_BACKFILL_COOLDOWN_MS=${RIVER_BACKFILL_COOLDOWN_MS:-}
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]

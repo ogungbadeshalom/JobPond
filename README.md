@@ -259,9 +259,6 @@ You normally don't need to set any of these — the defaults just work.
 | `FREEINFERENCE_URL` | `https://freeinference.org/v1/embeddings` | Embeddings endpoint (OpenAI-compatible). Only change for self-hosted/proxied endpoints. |
 | `FREEINFERENCE_MODEL` | `bge-m3` | Embedding model name. |
 | `POOL_MARK_TOKEN` | _(unset)_ | Optional. When set, `POST /pool/mark` requires `Authorization: Bearer <token>` (e.g. `curl -X POST .../pool/mark -H "Authorization: Bearer s3cret" ...`); missing or wrong tokens get `401 {"error":"unauthorized"}`. When unset the endpoint is open, exactly as before — zero-config stays intact. Use it whenever the daemon is reachable from more than localhost. GET routes (`/pool/stats`, `/pool/fresh`, `/dash`) are unaffected. The dashboard's mark buttons pick this up too: paste the token into the "Mark token" box on `/dash` and it is sent automatically. |
-| `RIVER_FLOOR` | `500` | Fresh-job floor for the refill pass. When the pool has fewer fresh jobs than this, the daemon runs extra passes. Raise it for a large pool, e.g. `RIVER_FLOOR=100000`. |
-| `RIVER_BACKFILL` | _(unset)_ | Backfill mode (issue #73). When set to `1`, instead of waiting an hour between passes, the daemon runs river passes **back-to-back** (same pipeline, same dedupe) until `fresh >= RIVER_FLOOR`, then drops back to the normal hourly cadence. Intended for cold starts on a big pool: `RIVER_FLOOR=100000 RIVER_BACKFILL=1 docker compose up -d`. Safe to interrupt — each pass is transactional and normal cadence resumes on the next boot. |
-| `RIVER_BACKFILL_COOLDOWN_MS` | `30000` | Pause between backfill passes (only used when `RIVER_BACKFILL=1`). Lower it to fill faster; raise it to be gentler on the upstream sources. |
 
 ---
 
