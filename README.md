@@ -262,6 +262,7 @@ You normally don't need to set any of these — the defaults just work.
 | `RIVER_FLOOR` | `500` | Fresh-job floor for the refill pass. When the pool has fewer fresh jobs than this, the daemon runs extra passes. Raise it for a large pool, e.g. `RIVER_FLOOR=100000`. |
 | `RIVER_BACKFILL` | _(unset)_ | Backfill mode (issue #73). When set to `1`, instead of waiting an hour between passes, the daemon runs river passes **back-to-back** (same pipeline, same dedupe) until `fresh >= RIVER_FLOOR`, then drops back to the normal hourly cadence. Intended for cold starts on a big pool: `RIVER_FLOOR=100000 RIVER_BACKFILL=1 docker compose up -d`. Safe to interrupt — each pass is transactional and normal cadence resumes on the next boot. |
 | `RIVER_BACKFILL_COOLDOWN_MS` | `30000` | Pause between backfill passes (only used when `RIVER_BACKFILL=1`). Lower it to fill faster; raise it to be gentler on the upstream sources. |
+| `RIVER_EXPIRY_DAYS` | `14` | Days a job can go unseen before it expires (leaves the fresh pool). Set `RIVER_EXPIRY_DAYS=0` (or any negative value) to **disable expiry entirely** — jobs stay fresh until you mark them `expired` via `POST /pool/mark`. Useful at large-pool scale, where a 14-day window churns thousands of jobs per day. |
 
 ---
 
