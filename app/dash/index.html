@@ -61,6 +61,13 @@
   }
   button:hover { background: var(--accent); }
   .empty { color: var(--muted); font-style: italic; padding: 8px 0; }
+  .badge {
+    display: inline-block; font-size: .72rem; font-weight: 700; letter-spacing: .03em;
+    border-radius: 999px; padding: 3px 10px; margin: 6px 0 8px; text-transform: uppercase;
+  }
+  .badge.semantic { background: rgba(52, 211, 153, .14); color: var(--accent); border: 1px solid var(--accent-dim); }
+  .badge.keyword { background: rgba(251, 191, 36, .12); color: #fbbf24; border: 1px solid rgba(251, 191, 36, .45); }
+  .badge .hint { font-weight: 400; text-transform: none; letter-spacing: 0; opacity: .85; }
   footer { color: var(--muted); font-size: .75rem; text-align: center; margin: 24px 0 8px; }
 </style>
 </head>
@@ -190,6 +197,12 @@ async function refreshStats() {
   } catch { /* stats refresh is best-effort; a failed tile refresh never blocks a mark */ }
 }
 
+function modeBadge(mode) {
+  return mode === 'semantic'
+    ? '<div class="badge semantic">semantic search</div>'
+    : '<div class="badge keyword">keyword search (fallback) <span class="hint">— semantic matching is unavailable right now (no embedding API key configured); results are keyword matches only</span></div>';
+}
+
 async function loadFresh() {
   const el = document.getElementById('fresh');
   try {
@@ -207,8 +220,8 @@ document.getElementById('search-form').addEventListener('submit', async (ev) => 
   try {
     const d = await j(`/pool/search?q=${encodeURIComponent(q)}&limit=20`);
     const jobs = d.jobs || d.results || [];
-    el.innerHTML = jobs.length ? jobs.map(jobCard).join('') : '<div class="empty">No results.</div>';
-  } catch (e) { el.innerHTML = `<div class="empty">Search failed: ${esc(e.message)} (is /pool/search deployed? Issue A)</div>`; }
+    el.innerHTML = modeBadge(d.mode) + (jobs.length ? jobs.map(jobCard).join('') : '<div class="empty">No results.</div>');
+  } catch (e) { el.innerHTML = `<div class="empty">Search failed: ${esc(e.message)}. If this keeps happening, the pool API may be down — try again shortly.</div>`; }
 });
 
 (async () => {
