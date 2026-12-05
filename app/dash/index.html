@@ -69,6 +69,7 @@
   .badge.keyword { background: rgba(251, 191, 36, .12); color: #fbbf24; border: 1px solid rgba(251, 191, 36, .45); }
   .badge .hint { font-weight: 400; text-transform: none; letter-spacing: 0; opacity: .85; }
   footer { color: var(--muted); font-size: .75rem; text-align: center; margin: 24px 0 8px; }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 </style>
 </head>
 <body>
@@ -90,15 +91,16 @@
       <input type="password" id="mark-token" placeholder="bearer token, kept in this browser" autocomplete="off">
     </div>
     <form id="search-form">
-      <input type="search" id="q" placeholder="e.g. backend golang canada" autocomplete="off">
+      <label class="visually-hidden" for="q">Search the pool</label>
+      <input type="search" id="q" placeholder="e.g. backend golang canada" autocomplete="off" aria-label="Search the pool">
       <button type="submit">Search</button>
     </form>
-    <div id="results"><div class="empty">Type a query — results show here.</div></div>
+    <div id="results" aria-live="polite"><div class="empty">Type a query — results show here.</div></div>
   </section>
 
   <section>
     <h2>Freshest jobs</h2>
-    <div id="fresh"></div>
+    <div id="fresh" aria-live="polite"></div>
   </section>
 
   <footer>JobPond — $0 self-hosted job intelligence · <a style="color:var(--muted)" href="/pool/stats">/pool/stats</a></footer>
@@ -155,8 +157,14 @@ async function markJob(url, status, noteEl) {
     if (r.ok) {
       noteEl.textContent = status === 'applied' ? '✓ applied' : '✓ skipped';
       noteEl.className = 'mark-note';
+      // Issue #53: a marked job is done — remove the card from the Freshest
+      // list and any search results so it stops looking fresh, and permanently
+      // disable both mark buttons on it (no duplicate POSTs, no status flips).
       const card = noteEl.closest('.job');
-      if (card) card.style.opacity = '0.55';
+      if (card) {
+        card.querySelectorAll('button.mark-btn').forEach((b) => { b.disabled = true; });
+        setTimeout(() => card.remove(), 1200); // leave the ✓ note readable, then drop the card
+      }
       refreshStats();
       return true;
     }
@@ -182,8 +190,13 @@ document.addEventListener('click', async (ev) => {
   if (!btn) return;
   btn.disabled = true;
   const note = btn.parentElement.querySelector('.mark-note');
-  try { await markJob(btn.dataset.url, btn.dataset.mark, note); }
-  finally { btn.disabled = false; }
+  let ok = false;
+  try { ok = await markJob(btn.dataset.url, btn.dataset.mark, note); }
+  catch { /* markJob handles its own errors in the note */ }
+  // On success markJob has already disabled both buttons on the card
+  // permanently; only re-enable here when the mark failed, so the operator
+  // can retry. Double-clicks during the in-flight request stay blocked.
+  if (!ok) btn.disabled = false;
 });
 
 const tokenInput = document.getElementById('mark-token');
@@ -193,7 +206,8 @@ tokenInput.addEventListener('input', () => localStorage.setItem('jobpond_mark_to
 async function refreshStats() {
   try {
     const s = await j('/dash/stats');
-    tiles(s);
+    tiles(s); sourceBars(s);
+    document.getElementById('updated').textContent = 'live from the pool · updated ' + new Date().toLocaleTimeString();
   } catch { /* stats refresh is best-effort; a failed tile refresh never blocks a mark */ }
 }
 
@@ -221,7 +235,7 @@ document.getElementById('search-form').addEventListener('submit', async (ev) => 
     const d = await j(`/pool/search?q=${encodeURIComponent(q)}&limit=20`);
     const jobs = d.jobs || d.results || [];
     el.innerHTML = modeBadge(d.mode) + (jobs.length ? jobs.map(jobCard).join('') : '<div class="empty">No results.</div>');
-  } catch (e) { el.innerHTML = `<div class="empty">Search failed: ${esc(e.message)}. If this keeps happening, the pool API may be down — try again shortly.</div>`; }
+  } catch (e) { el.innerHTML = `<div class="empty">Search failed: ${esc(e.message)}. The pool API may be down — is the daemon running? (start it with: docker compose up -d), then retry.</div>`; }
 });
 
 (async () => {
