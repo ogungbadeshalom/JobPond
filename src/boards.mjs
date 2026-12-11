@@ -110,6 +110,78 @@ async function smartrecruiters(slug, cap = PER_BOARD_CAP) {
   return out;
 }
 
+/**
+ * Workday public CXS API (port from CareerScrape): POST /wday/cxs/{tenant}/{site}/jobs
+ * with {appliedFacets:{}, limit, offset, searchText:""}. Public job URL is
+ * {site_url}/job/{externalPath}. Workday throttles datacenter IPs (429) — this
+ * fetcher is intentionally session-stable (one POST per offset) and relies on
+ * the pass-level PAUSE_MS gap between boards. Live-verified pattern; per-board
+ * failures land in errors and never kill the pass.
+ */
+async function workday(slug, cap = PER_BOARD_CAP) {
+  const cfg = WORKDAY_SITES[slug];
+  if (!cfg) throw new Error(`unknown workday site ${slug}`);
+  const { tenant, netloc, site, company } = cfg;
+  const base = `https://${netloc}/wday/cxs/${tenant}/${site}`;
+  const out = [];
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), 25000);
+  try {
+    // page through with offset (Workday caps ~20/page regardless of requested limit)
+    for (let offset = 0; out.length < cap; offset += 20) {
+      const res = await fetch(`${base}/jobs`, {
+        method: 'POST',
+        signal: ctl.signal,
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
+        body: JSON.stringify({ appliedFacets: {}, limit: 20, offset, searchText: '' }),
+      });
+      if (res.status === 429) {
+        console.error(`[boards] workday:${slug} HTTP 429 (throttled) after ${out.length} jobs — stopping politely`);
+        break;
+      }
+      if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
+      const js = await res.json();
+      const postings = js.jobPostings || js.postings || [];
+      if (!postings.length) break;
+      for (const p of postings) {
+        const external = String(p.externalPath || p.path || '');
+        // externalPath is already "/job/<...>" — use as-is under the site root
+        const path = external.replace(/^\/+/, '');
+        out.push(
+          norm({
+            title: p.title || '',
+            company: company || tenant,
+            location: p.locationsText || p.location || p.primaryLocation || '',
+            job_url: `https://${netloc}/${site}/${path}`,
+            description: p.description || '',
+            source: `workday:${slug}`,
+          })
+        );
+      }
+    }
+  } finally {
+    clearTimeout(t);
+  }
+  return out.slice(0, cap);
+}
+
+/* Live-verified Workday board sites (from CareerScrape's curated WORKDAY_SITES,
+ * verified pattern live before adding each — see script/probe-workday.mjs). */
+const WORKDAY_SITES = {
+  kion: { tenant: 'kiongroup', netloc: 'kiongroup.wd3.myworkdayjobs.com', site: 'KION_SCS', company: 'KION Group' },
+  hpe: { tenant: 'hpe', netloc: 'hpe.wd5.myworkdayjobs.com', site: 'Jobsathpe', company: 'HPE' },
+  blueorigin: { tenant: 'blueorigin', netloc: 'blueorigin.wd5.myworkdayjobs.com', site: 'BlueOrigin', company: 'Blue Origin' },
+  generalmotors: { tenant: 'generalmotors', netloc: 'generalmotors.wd5.myworkdayjobs.com', site: 'Careers_GM', company: 'General Motors' },
+  bakerhughes: { tenant: 'bakerhughes', netloc: 'bakerhughes.wd5.myworkdayjobs.com', site: 'BakerHughes', company: 'Baker Hughes' },
+  target: { tenant: 'target', netloc: 'target.wd5.myworkdayjobs.com', site: 'targetcareers', company: 'Target' },
+  boeing: { tenant: 'boeing', netloc: 'boeing.wd1.myworkdayjobs.com', site: 'EXTERNAL_CAREERS', company: 'Boeing' },
+  nvidia: { tenant: 'nvidia', netloc: 'nvidia.wd5.myworkdayjobs.com', site: 'NVIDIAExternalCareerSite', company: 'NVIDIA' },
+  salesforce: { tenant: 'salesforce', netloc: 'salesforce.wd12.myworkdayjobs.com', site: 'External_Career_Site', company: 'Salesforce' },
+  workday: { tenant: 'workday', netloc: 'workday.wd5.myworkdayjobs.com', site: 'Workday', company: 'Workday' },
+  intel: { tenant: 'intel', netloc: 'intel.wd1.myworkdayjobs.com', site: 'External', company: 'Intel' },
+  motorola: { tenant: 'motorolasolutions', netloc: 'motorolasolutions.wd5.myworkdayjobs.com', site: 'Careers', company: 'Motorola Solutions' },
+};
+
 function stripHtml(html) {
   return String(html || '')
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
@@ -125,7 +197,7 @@ function stripHtml(html) {
     .trim();
 }
 
-export const BOARD_FETCHERS = { greenhouse, ashby, lever, smartrecruiters };
+export const BOARD_FETCHERS = { greenhouse, ashby, lever, smartrecruiters, workday };
 
 export function allBoardSources() {
   const out = [];
@@ -133,6 +205,10 @@ export function allBoardSources() {
     for (const slug of VERIFIED[kind] || []) {
       out.push({ kind, slug, fetch: BOARD_FETCHERS[kind] });
     }
+  }
+  // Workday sites live in their own live-verified dict (separate slug space).
+  for (const slug of Object.keys(WORKDAY_SITES)) {
+    out.push({ kind: 'workday', slug, fetch: workday });
   }
   return out;
 }
