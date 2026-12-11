@@ -129,12 +129,36 @@ async function weworkremotely() {
   return out;
 }
 
+/* ---- Arbeitnow: https://www.arbeitnow.com/api/job-board-api (keyless JSON, paginated) ---- */
+async function arbeitnow() {
+  const out = [];
+  // grep through a few pages for volume; API caps each page at 100.
+  for (let page = 1; page <= 5; page++) {
+    const d = await fetchJSON(`https://www.arbeitnow.com/api/job-board-api?page=${page}`, 25000);
+    const arr = Array.isArray(d) ? d : d?.data || [];
+    if (!arr.length) break;
+    for (const j of arr) {
+      out.push(norm({
+        title: j.title,
+        company: j.company_name,
+        location: `${[j.city, j.country].filter(Boolean).join(', ')} (${j.remote ? 'remote' : 'on-site'})`,
+        job_url: j.url,
+        description: `${stripHtml(j.description || '')} ${Array.isArray(j.tags) ? j.tags.join(' ') : ''} salary:${j.salary || ''}`,
+        source: 'arbeitnow',
+      }));
+    }
+    await new Promise((r) => setTimeout(r, PAUSE_MS));
+  }
+  return out;
+}
+
 export const FEED_SOURCES = [
   { name: 'remoteok', fetch: remoteok },
   { name: 'jobicy', fetch: jobicy },
   { name: 'workingnomads', fetch: workingnomads },
   { name: 'remotive', fetch: remotive },
   { name: 'wwr', fetch: weworkremotely },
+  { name: 'arbeitnow', fetch: arbeitnow },
 ];
 
 export async function fetchAllFeeds() {
