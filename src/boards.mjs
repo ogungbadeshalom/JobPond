@@ -165,6 +165,56 @@ async function workday(slug, cap = PER_BOARD_CAP) {
   return out.slice(0, cap);
 }
 
+/* Live-verified Personio tenants (XML feed at /xml — one request, full
+ * descriptions, no browser; pattern from JulianFriedle/Job-Alert-Bot). */
+const PERSONIO_SITES = {
+  personio: { company: 'Personio' },
+};
+
+async function personio(slug, cap = PER_BOARD_CAP) {
+  const cfg = PERSONIO_SITES[slug];
+  if (!cfg) throw new Error(`unknown personio site ${slug}`);
+  const host = `${slug}.jobs.personio.de`;
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), 25000);
+  try {
+    const res = await fetch(`https://${host}/xml`, {
+      signal: ctl.signal,
+      headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/xml' },
+    });
+    if (res.status === 429) {
+      console.error(`[boards] personio:${slug} HTTP 429 (throttled) — stopping politely`);
+      return [];
+    }
+    if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
+    const xml = await res.text();
+    const out = [];
+    // each <position> block has <name>, <office>, <jobUrl>, <recruitingCategory>, <schedule>
+    for (const block of xml.match(/<position>[\s\S]*?<\/position>/g) || []) {
+      const tag = (n) => {
+        const m = block.match(new RegExp(`<${n}(?:\\s[^>]*)?>([\\s\\S]*?)</${n}>`));
+        return m ? m[1].replace(/<!\[CDATA\[|(.*?)\]\]>/g, '$1').trim() : '';
+      };
+      const title = tag('name');
+      if (!title) continue;
+      out.push(
+        norm({
+          title,
+          company: cfg.company || slug,
+          location: [tag('office'), tag('recruitingCategory')].filter(Boolean).join(', '),
+          job_url: tag('jobUrl') || `https://${host}/`,
+          description: [tag('jobDescription'), `Schedule: ${tag('schedule')}`].filter(Boolean).join(' '),
+          source: `personio:${slug}`,
+        })
+      );
+      if (out.length >= cap) break;
+    }
+    return out;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
 /* Live-verified Workday board sites (from CareerScrape's curated WORKDAY_SITES,
  * verified pattern live before adding each — see script/probe-workday.mjs). */
 const WORKDAY_SITES = {
@@ -197,7 +247,7 @@ function stripHtml(html) {
     .trim();
 }
 
-export const BOARD_FETCHERS = { greenhouse, ashby, lever, smartrecruiters, workday };
+export const BOARD_FETCHERS = { greenhouse, ashby, lever, smartrecruiters, workday, personio };
 
 export function allBoardSources() {
   const out = [];
@@ -209,6 +259,10 @@ export function allBoardSources() {
   // Workday sites live in their own live-verified dict (separate slug space).
   for (const slug of Object.keys(WORKDAY_SITES)) {
     out.push({ kind: 'workday', slug, fetch: workday });
+  }
+  // Personio tenants likewise (XML feed per tenant).
+  for (const slug of Object.keys(PERSONIO_SITES)) {
+    out.push({ kind: 'personio', slug, fetch: personio });
   }
   return out;
 }
