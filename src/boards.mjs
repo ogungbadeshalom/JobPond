@@ -247,7 +247,78 @@ function stripHtml(html) {
     .trim();
 }
 
-export const BOARD_FETCHERS = { greenhouse, ashby, lever, smartrecruiters, workday, personio };
+async function workable(slug, cap = PER_BOARD_CAP) {
+  // Verified live: apply.workable.com/api/v1/widget/accounts/{slug} (JSON, no key).
+  // ?details=false keeps it light; jobs[] carries title/telecommuting/city/state.
+  const js = await fetchJSON(`https://apply.workable.com/api/v1/widget/accounts/${encodeURIComponent(slug)}?details=false`, { timeout: 20000 });
+  const arr = Array.isArray(js?.jobs) ? js.jobs : [];
+  return arr.slice(0, cap).map((j) =>
+    norm({
+      title: j.title,
+      company: js.name || slug,
+      location: [j.city, j.state, j.country, j.telecommuting ? 'remote' : ''].filter(Boolean).join(', '),
+      job_url: j.url || `https://apply.workable.com/${slug}/`,
+      description: '',
+      source: `workable:${slug}`,
+    })
+  );
+}
+
+async function breezy(slug, cap = PER_BOARD_CAP) {
+  // Verified live: https://{slug}.breezy.hr/json (bare JSON array, no key). Full
+  // fields incl. description + location; published_date for freshness.
+  const js = await fetchJSON(`https://${slug}.breezy.hr/json`, { timeout: 20000 });
+  const arr = Array.isArray(js) ? js : [];
+  return arr.slice(0, cap).map((j) =>
+    norm({
+      title: j.name,
+      company: j.company?.name || slug,
+      location: [j.location?.city, j.location?.state?.name, j.location?.country?.name].filter(Boolean).join(', '),
+      job_url: j.url || `https://${slug}.breezy.hr/p/${j.id}`,
+      description: stripHtml(j.description || ''),
+      source: `breezy:${slug}`,
+    })
+  );
+}
+
+async function bamboohr(slug, cap = PER_BOARD_CAP) {
+  // Verified live: https://{slug}.bamboohr.com/careers/list (JSON, no key).
+  // Description/location detail requires per-job /careers/{id}/detail — not at
+  // this cap; list-level fields are title/location-ish only. 302 redirect =
+  // not a real customer (followed by fetch), so a 200 with a result[] is the gate.
+  const js = await fetchJSON(`https://${slug}.bamboohr.com/careers/list`, { timeout: 20000 });
+  const arr = Array.isArray(js?.result) ? js.result : [];
+  return arr.slice(0, cap).map((j) =>
+    norm({
+      title: j.jobOpeningName || j.title || '',
+      company: slug,
+      location: [j.location?.city, j.location?.state, j.atsLocation?.city, j.atsLocation?.state].filter(Boolean).join(', ') || 'USA',
+      job_url: `https://${slug}.bamboohr.com/careers/${j.id}`,
+      description: '',
+      source: `bamboohr:${slug}`,
+    })
+  );
+}
+
+async function recruitee(slug, cap = PER_BOARD_CAP) {
+  // Verified live: https://{slug}.recruitee.com/api/offers/ (JSON, no key).
+  // Full descriptions via ?details=true (same request count) — richer than the
+  // list-only types, so use it.
+  const js = await fetchJSON(`https://${slug}.recruitee.com/api/offers/?details=true`, { timeout: 20000 });
+  const arr = Array.isArray(js?.offers) ? js.offers : [];
+  return arr.slice(0, cap).map((j) =>
+    norm({
+      title: j.title,
+      company: j.company_name || slug,
+      location: [j.remote ? 'remote' : '', j.city || ''].filter(Boolean).join(', ') || 'Remote',
+      job_url: j.careers_url || `https://${slug}.recruitee.com/o/${j.guid}`,
+      description: stripHtml(j.description || ''),
+      source: `recruitee:${slug}`,
+    })
+  );
+}
+
+export const BOARD_FETCHERS = { greenhouse, ashby, lever, smartrecruiters, workday, personio, workable, breezy, bamboohr, recruitee };
 
 export function allBoardSources() {
   const out = [];

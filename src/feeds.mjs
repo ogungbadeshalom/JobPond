@@ -152,6 +152,64 @@ async function arbeitnow() {
   return out;
 }
 
+/* ---- USAJOBS (US federal). Free key from developer.usajobs.gov (email
+ * request form). Requires Authorization-Key header + User-Agent = your email
+ * (USAJOBS policy). Keyless/no-key runs return [] quietly — enable by setting
+ * USAJOBS_API_KEY (+ USAJOBS_USER_EMAIL) in the daemon env. Cannot be resold/
+ * redistributed as a standalone feed — fine inside an aggregated pool. */
+async function usajobs() {
+  const key = process.env.USAJOBS_API_KEY;
+  const email = process.env.USAJOBS_USER_EMAIL || 'shalom@example.com';
+  if (!key) {
+    console.error('[feeds] USAJOBS_API_KEY missing — USAJOBS feed skipped (free key: developer.usajobs.gov)');
+    return [];
+  }
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), 25000);
+  const out = [];
+  try {
+    for (let p = 0; p < 10; p++) {
+      const res = await fetch(
+        `https://data.usajobs.gov/api/search?ResultsPerPage=500&Page=${p + 1}&PositionSensitivityType=Non-sensitive&HiringPath=public`,
+        {
+          signal: ctl.signal,
+          headers: {
+            'Authorization-Key': key,
+            'User-Agent': email,
+            Accept: 'application/json',
+          },
+        }
+      );
+      if (res.status !== 200) {
+        if (res.status === 401) console.error('[feeds] USAJOBS 401 — bad API key');
+        break;
+      }
+      const js = await res.json();
+      const items = js?.SearchResult?.SearchResultItems || [];
+      if (!items.length) break;
+      for (const it of items) {
+        const j = it?.MatchedObjectDescriptor || {};
+        const locs = (j.PositionLocation || []).map((l) => [l.CityName, l.State, l.CountryName].filter(Boolean).join(', '));
+        out.push(norm({
+          title: j.PositionTitle || '',
+          company: j.OrganizationName || 'U.S. Government',
+          location: locs.join(' | ') || 'USA',
+          job_url: j.PositionURI || '',
+          description: `${j.JobSummary || ''} ${(j.QualificationSummary || '')}`.trim(),
+          source: 'usajobs',
+        }));
+      }
+      if (items.length < 500) break;
+      await new Promise((r) => setTimeout(r, PAUSE_MS));
+    }
+  } catch (e) {
+    throw new Error(`usajobs: ${String(e?.message || e).slice(0, 80)}`);
+  } finally {
+    clearTimeout(t);
+  }
+  return out;
+}
+
 export const FEED_SOURCES = [
   { name: 'remoteok', fetch: remoteok },
   { name: 'jobicy', fetch: jobicy },
@@ -159,6 +217,7 @@ export const FEED_SOURCES = [
   { name: 'remotive', fetch: remotive },
   { name: 'wwr', fetch: weworkremotely },
   { name: 'arbeitnow', fetch: arbeitnow },
+  { name: 'usajobs', fetch: usajobs },
 ];
 
 export async function fetchAllFeeds() {
