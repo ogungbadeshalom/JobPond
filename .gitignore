@@ -4,6 +4,7 @@ node_modules/
 profile.json
 seen.json
 data/pool.db
+data/pool.db-*
 *.jsonl
 .env
 .DS_Store

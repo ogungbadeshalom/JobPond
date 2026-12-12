@@ -21,7 +21,7 @@ import { fetchAllBoards } from './boards.mjs';
 import { fetchAllFeeds } from './feeds.mjs';
 import { fetchTerm } from './sources/linkedin.mjs'; // LinkedIn guest search (paced, bounded)
 import { expandTerms } from './expand.mjs';
-import { upsertMany, expireOld, stats, freshJobs, poolDb } from './store.mjs';
+import { upsertMany, expireOld, pruneOld, stats, freshJobs, poolDb } from './store.mjs';
 import { rankJobs, LOCAL_THRESHOLD } from './rerank.mjs';
 import { markJob, readBody, dashStats, dashHtml } from './mark.mjs'; // Issue B: write-back + dashboard
 import { runBackfillLoop } from './backfill.mjs'; // Issue #73: backfill mode (append-only)
@@ -33,6 +33,8 @@ const FLOOR = Number(process.env.RIVER_FLOOR || 500);
 // Days until an unseen job expires. 0 or negative disables expiry entirely
 // (jobs stay fresh until marked via /pool/mark). See README env table (issue #72).
 const EXPIRY_DAYS = Number(process.env.RIVER_EXPIRY_DAYS ?? 14);
+// Delete rows that have been expired this long (keeps pool.db bounded).
+const PRUNE_DAYS = Number(process.env.RIVER_PRUNE_DAYS ?? 30);
 const BASE_TERM = process.env.RIVER_TERM || 'software engineer';
 const PROFILE_PATH = process.env.RIVER_PROFILE || (existsSync('profile.json') ? 'profile.json' : null);
 // Optional bearer auth for the write-back route (issue #29). Unset => no auth, zero-config intact.
@@ -140,9 +142,11 @@ export async function fullPass() {
   try { feedRes = await feedPass(); } catch (e) { console.error('[pool] feed pass failed:', e.message); }
   try { linkedinRes = await linkedinPass(); } catch (e) { console.error('[pool] linkedin pass failed:', e.message); }
   let expired = 0;
+  let pruned = 0;
   try { expired = expireOld({ days: EXPIRY_DAYS }); } catch (e) { console.error('[pool] expire failed:', e.message); }
+  try { pruned = pruneOld({ days: PRUNE_DAYS }); } catch (e) { console.error('[pool] prune failed:', e.message); }
   const s = stats();
-  stamp('pass done', { raw_boards: boardRes.raw, raw_terms: termRes.raw, raw_feeds: feedRes.raw, raw_linkedin: linkedinRes.raw, expired, ms: Date.now() - t0, fresh: s.fresh_total, fresh_week: s.fresh_week, added_today: s.added_today });
+  stamp('pass done', { raw_boards: boardRes.raw, raw_terms: termRes.raw, raw_feeds: feedRes.raw, raw_linkedin: linkedinRes.raw, expired, pruned, ms: Date.now() - t0, fresh: s.fresh_total, fresh_week: s.fresh_week, added_today: s.added_today });
   return s;
 }
 

@@ -134,7 +134,7 @@ Query params:
 - `source` — optional exact-match source filter, e.g.
   `curl "http://localhost:3000/pool/fresh?limit=2&days=7&source=board-x"`.
 
-**Ordering:** by default jobs come back newest-first (`last_seen` descending).
+**Ordering:** by default jobs come back newest-first (`first_seen` descending).
 If a profile is configured for the daemon, they are instead re-sorted by
 `fit_score` descending, and each job gains an optional `fit_score` field (a
 0–1 number; `null` when a job wasn't scored). If you depend on "newest first",
@@ -248,6 +248,28 @@ marks return `401` with a hint to set the token.
 
 ---
 
+## Fit ranking (profile)
+
+Drop a `profile.json` next to the daemon (or point `RIVER_PROFILE` at it) to
+rank every fresh job against your skills for free, offline, per query:
+
+```json
+{
+  "name": "Your name — headline",
+  "skills": ["TypeScript", "React", "Node.js", "Python", "SQL"],
+  "identity": { "headline": "Full-stack engineer" },
+  "keywords": "full stack, backend, api, remote",
+  "summary": "One line about you.",
+  "experiences": [{ "title": "Software Engineer", "role": "Full-stack" }]
+}
+```
+
+Only `skills` can *include* a job (exact whole-token match, or all tokens of a
+multi-word skill as a phrase); everything else only *ranks* it, so free-text
+noise ("developer", "engineer", "full stack") never floods results. When the
+profile is present, `/pool/fresh` returns `fit_score` (0–1, null if unscored)
+and orders by it descending. No profile = jobs stay newest-first.
+
 ## Environment variables
 
 You normally don't need to set any of these — the defaults just work.
@@ -263,6 +285,9 @@ You normally don't need to set any of these — the defaults just work.
 | `RIVER_BACKFILL` | _(unset)_ | Backfill mode (issue #73). When set to `1`, instead of waiting an hour between passes, the daemon runs river passes **back-to-back** (same pipeline, same dedupe) until `fresh >= RIVER_FLOOR`, then drops back to the normal hourly cadence. Intended for cold starts on a big pool: `RIVER_FLOOR=100000 RIVER_BACKFILL=1 docker compose up -d`. Safe to interrupt — each pass is transactional and normal cadence resumes on the next boot. |
 | `RIVER_BACKFILL_COOLDOWN_MS` | `30000` | Pause between backfill passes (only used when `RIVER_BACKFILL=1`). Lower it to fill faster; raise it to be gentler on the upstream sources. |
 | `RIVER_EXPIRY_DAYS` | `14` | Days a job can go unseen before it expires (leaves the fresh pool). Set `RIVER_EXPIRY_DAYS=0` (or any negative value) to **disable expiry entirely** — jobs stay fresh until you mark them `expired` via `POST /pool/mark`. Useful at large-pool scale, where a 14-day window churns thousands of jobs per day. |
+| `RIVER_PRUNE_DAYS` | `30` | Days a job can sit *expired* before it is **deleted** from the pool. Expiry only changes status; this actually reclaims disk so `pool.db` stops growing forever (566k jobs ≈ 3.8GB, ~3GB of it descriptions). Set `RIVER_PRUNE_DAYS=0` to disable deletion. |
+| `RIVER_PROFILE` | `./profile.json` | Path to the fit-ranking profile (see "Fit ranking" above). Unset or missing file = pool runs unranked. |
+| `RIVER_TERM` | `software engineer` | Base search term for the board/term passes. |
 
 ---
 

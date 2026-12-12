@@ -14,6 +14,14 @@ export function poolDb() {
   // allowExtension: needed by search.mjs to load sqlite-vec (Issue A). Loading
   // only happens inside search.mjs's guarded vecReady(); harmless otherwise.
   _db = new DatabaseSync(DB_PATH, { allowExtension: true });
+  // Slow-disk tuning: default SQLite cache is 2MB — on a 3.8GB DB every
+  // fresh-query re-reads cold pages (measured 25-50s per request → 10ms).
+  // 64MB page cache + 256MB mmap keep hot rows warm; WAL lets readers
+  // proceed during the daemon's big inserts (was 'database is locked').
+  try { _db.exec('PRAGMA journal_mode = WAL'); } catch { /* best-effort */ }
+  try { _db.exec('PRAGMA synchronous = NORMAL'); } catch { /* best-effort */ }
+  try { _db.exec('PRAGMA cache_size = -65536'); } catch { /* best-effort */ }
+  try { _db.exec('PRAGMA mmap_size = 268435456'); } catch { /* best-effort */ }
   _db.exec(`
     CREATE TABLE IF NOT EXISTS candidates (
       url        TEXT PRIMARY KEY,
@@ -99,6 +107,19 @@ export function expireOld({ days = 14 } = {}) {
   return Number(r.changes);
 }
 
+/** Delete rows that have been expired for PRUNE_DAYS (default 30).
+  * Expiry only marks rows (status + expired_at); this is what actually
+  * reclaims space so pool.db stops growing without bound.
+  * Returns count deleted. Freed pages are reused by later inserts. */
+export function pruneOld({ days = 30 } = {}) {
+  if (!(days > 0)) return 0;
+  const db = poolDb();
+  const cutoff = Date.now() - days * 86400_000;
+  const r = db.prepare(`DELETE FROM candidates
+                        WHERE status = 'expired' AND expired_at IS NOT NULL AND expired_at < ?`).run(cutoff);
+  return Number(r.changes);
+}
+
 export function stats() {
   const db = poolDb();
   const day = Date.now() - 86400_000;
@@ -128,7 +149,7 @@ export function freshJobs({ days = Number(process.env.FRESH_DAYS || 7), limit = 
              FROM candidates WHERE status = 'fresh' AND first_seen >= ?`;
   const args = [cutoff];
   if (source) { sql += ' AND source = ?'; args.push(source); }
-  sql += ' ORDER BY last_seen DESC LIMIT ?';
+  sql += ' ORDER BY first_seen DESC LIMIT ?';
   args.push(limit);
   return db.prepare(sql).all(...args);
 }
