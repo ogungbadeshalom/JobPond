@@ -222,7 +222,16 @@ const server = makeServer();
 server.listen(PORT, () => console.log(`[pool] /pool/stats + /pool/fresh on :${PORT}`));
 poolDb(); // ensure schema before first tick
 
-const runTick = async () => { try { await refillToFloor(); } catch (e) { console.error('[pool] tick error:', e.message); } };
+const runTick = async () => {
+  try {
+    // Contract per header: hourly FULL pass (boards incl. workable/breezy/
+    // bamboohr/recruitee, terms, feeds, linkedin, expire, prune), THEN top up
+    // to floor if freshness fell short (refillToFloor early-returns when
+    // fresh >= FLOOR, so it's a no-op in the normal saturated case).
+    await fullPass();
+    await refillToFloor();
+  } catch (e) { console.error('[pool] tick error:', e.message); }
+};
 // Issue #73: RIVER_BACKFILL=1 replaces the first refill tick with a backfill loop
 // (passes back-to-back with a short cooldown) until fresh >= RIVER_FLOOR; the
 // hourly setInterval below then keeps the pool topped as usual. Interruptible:
